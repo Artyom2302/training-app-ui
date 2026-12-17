@@ -1,0 +1,10 @@
+# Keep scripts and sources with LF on every platform: gradlew and the tools/*.sh scripts
+# stop working when a checkout on Windows turns their line endings into CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+
+*.jar binary
+*.task binary
+*.png binary
+*.jpg binary
+*.webp binary

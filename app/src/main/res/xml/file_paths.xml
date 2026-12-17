@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The archive of a debug record, made when the user sends it. -->
+    <cache-path
+        name="sent"
+        path="sent/" />
+</paths>

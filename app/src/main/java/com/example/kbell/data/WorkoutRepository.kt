@@ -1,0 +1,170 @@
+package com.example.kbell.data
+
+import com.example.kbell.core.model.BuiltInExercises
+import com.example.kbell.core.model.CountingMode
+import com.example.kbell.core.model.Exercise
+import com.example.kbell.core.model.SetKind
+import com.example.kbell.core.model.Sides
+import com.example.kbell.core.recommendations.Advice
+import com.example.kbell.core.recommendations.LoggedSet
+import com.example.kbell.core.recommendations.WorkoutLog
+import com.example.kbell.data.db.AppDatabase
+import com.example.kbell.data.db.KettlebellEntity
+import com.example.kbell.data.db.PlanItemEntity
+import com.example.kbell.data.db.SetEntryEntity
+import com.example.kbell.data.db.WorkoutEntity
+import com.example.kbell.data.db.WorkoutWithSets
+import com.example.kbell.data.db.toEntity
+import com.example.kbell.data.db.toModel
+import com.example.kbell.data.db.toRecordedSet
+import com.example.kbell.workout.ExerciseGroup
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/** Everything the screens need from storage. All calls are safe from any thread. */
+class WorkoutRepository(private val db: AppDatabase) {
+    private val exerciseDao = db.exerciseDao()
+    private val workoutDao = db.workoutDao()
+    private val setDao = db.setDao()
+    private val kettlebellDao = db.kettlebellDao()
+    private val planDao = db.planDao()
+
+    /**
+     * Keeps the built-in catalog and the kettlebell inventory available. Built-in exercises are
+     * written on every start: their thresholds are tuned from release to release, while the
+     * exercises the user showed on camera are never touched.
+     */
+    suspend fun ensureSeeded() {
+        exerciseDao.upsertBuiltIns(BuiltInExercises.all.map { it.toEntity() })
+        if (kettlebellDao.all().isEmpty()) {
+            DEFAULT_KETTLBELLS.forEach { kettlebellDao.insert(KettlebellEntity(it)) }
+        }
+    }
+
+    // Exercises ----------------------------------------------------------------------------------
+
+    fun observeExercises(): Flow<List<Exercise>> =
+        exerciseDao.observeAll().map { list -> list.map { it.toModel() } }
+
+    suspend fun exercises(): List<Exercise> = exerciseDao.observeAll().first().map { it.toModel() }
+
+    suspend fun exercise(id: Long): Exercise? = exerciseDao.byId(id)?.toModel()
+
+    /** Saves an exercise and returns its id. */
+    suspend fun saveExercise(exercise: Exercise): Long {
+        val entity = exercise.toEntity()
+        return if (exercise.id == 0L) exerciseDao.insert(entity) else {
+            exerciseDao.update(entity)
+            exercise.id
+        }
+    }
+
+    // Workouts -----------------------------------------------------------------------------------
+
+    suspend fun saveWorkout(groups: List<ExerciseGroup>, startedAt: Long, endedAt: Long): Long {
+        val workoutId = workoutDao.insert(WorkoutEntity(startedAt = startedAt, endedAt = endedAt))
+        val entries = groups.flatMap { group ->
+            group.sets.map { set ->
+                SetEntryEntity(
+                    workoutId = workoutId,
+                    exerciseId = group.exercise.id,
+                    exerciseName = group.exercise.name,
+                    weightKg = group.weightKg,
+                    setNumber = set.setNumber,
+                    side = set.side?.name,
+                    kind = set.kind.name,
+                    reps = set.reps,
+                    durationMs = set.durationMs,
+                    rating = set.rating?.name,
+                    startedAt = set.startedAtMs,
+                    endedAt = set.endedAtMs,
+                )
+            }
+        }
+        if (entries.isNotEmpty()) setDao.insertAll(entries)
+        return workoutId
+    }
+
+    fun observeHistory(): Flow<List<WorkoutWithSets>> = workoutDao.observeWithSets()
+
+    suspend fun workout(id: Long): WorkoutWithSets? {
+        val workouts = workoutDao.all().filter { it.id == id }
+        if (workouts.isEmpty()) return null
+        return WorkoutWithSets(workouts.first(), setDao.forWorkouts(listOf(id)))
+    }
+
+    suspend fun deleteWorkout(id: Long) = workoutDao.delete(id)
+
+    /** Every workout, oldest first, with exercises resolved for the advice rules. */
+    suspend fun historyLogs(): List<WorkoutLog> {
+        val workouts = workoutDao.all()
+        if (workouts.isEmpty()) return emptyList()
+        val sets = setDao.forWorkouts(workouts.map { it.id })
+        return toLogs(workouts.map { w -> WorkoutWithSets(w, sets.filter { it.workoutId == w.id }) })
+    }
+
+    suspend fun workoutLog(id: Long): WorkoutLog? {
+        val w = workout(id) ?: return null
+        return toLogs(listOf(w)).first()
+    }
+
+    private suspend fun toLogs(withSets: List<WorkoutWithSets>): List<WorkoutLog> {
+        val exercises: Map<Long, Exercise> = exercises().associateBy { it.id }
+        return withSets.sortedBy { it.workout.startedAt }.map { w ->
+            WorkoutLog(
+                id = w.workout.id,
+                startedAt = w.workout.startedAt,
+                endedAt = w.workout.endedAt,
+                sets = w.sets.map { entity ->
+                    val recorded = entity.toRecordedSet()
+                    LoggedSet(
+                        exercise = exercises[entity.exerciseId] ?: entity.deletedExercise(),
+                        weightKg = entity.weightKg,
+                        reps = entity.reps,
+                        durationMs = entity.durationMs,
+                        side = recorded.side,
+                        rating = recorded.rating,
+                    )
+                },
+            )
+        }
+    }
+
+    // Kettlebells --------------------------------------------------------------------------------
+
+    fun observeKettlebells(): Flow<List<Int>> = kettlebellDao.observeAll().map { list -> list.map { it.weightKg } }
+
+    suspend fun addKettlebell(weightKg: Int) = kettlebellDao.insert(KettlebellEntity(weightKg))
+
+    suspend fun removeKettlebell(weightKg: Int) = kettlebellDao.delete(weightKg)
+
+    // Plan for the next workout ------------------------------------------------------------------
+
+    fun observePlan(): Flow<List<PlanItemEntity>> = planDao.observeAll()
+
+    suspend fun addToPlan(advice: Advice, now: Long) =
+        planDao.insert(PlanItemEntity(exerciseId = advice.exerciseId, title = advice.title, detail = advice.detail, createdAt = now))
+
+    suspend fun removeFromPlan(id: Long) = planDao.delete(id)
+
+    companion object {
+        val DEFAULT_KETTLBELLS = listOf(8, 16, 24)
+    }
+}
+
+/** Stand-in for an exercise that was deleted after the workout was saved. */
+private fun SetEntryEntity.deletedExercise() = Exercise(
+    id = exerciseId,
+    name = exerciseName,
+    description = "",
+    mode = if (kind == SetKind.TIMED.name) CountingMode.TIME else CountingMode.REPS,
+    sides = Sides.BILATERAL,
+    primaryMuscles = emptyList(),
+    secondaryMuscles = emptyList(),
+    rule = null,
+    workSeconds = 0,
+    restSeconds = 0,
+    nextStepExerciseId = null,
+    builtIn = false,
+)

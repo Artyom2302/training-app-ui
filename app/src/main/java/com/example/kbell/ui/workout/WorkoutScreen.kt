@@ -1,0 +1,612 @@
+package com.example.kbell.ui.workout
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.kbell.core.counting.SessionPhase
+import com.example.kbell.core.counting.SessionSnapshot
+import com.example.kbell.core.model.BodySide
+import com.example.kbell.core.model.CountingMode
+import com.example.kbell.core.model.Ru
+import com.example.kbell.core.model.SetKind
+import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.pose.Framing
+import com.example.kbell.data.AppSettings
+import com.example.kbell.device.PoseStream
+import com.example.kbell.ui.Caption
+import com.example.kbell.ui.appGraph
+import com.example.kbell.ui.camera.CameraPanelScreen
+import com.example.kbell.ui.camera.FramingCard
+import com.example.kbell.ui.camera.PanelCard
+import com.example.kbell.ui.camera.PlacementGuide
+import com.example.kbell.ui.camera.StartButton
+import com.example.kbell.ui.camera.rememberFraming
+import com.example.kbell.workout.RecordedSet
+import kotlinx.coroutines.launch
+
+@Composable
+fun WorkoutScreen(
+    onAnotherExercise: () -> Unit,
+    onWorkoutSaved: (workoutId: Long) -> Unit,
+    onDiscard: () -> Unit,
+    onTeach: () -> Unit = {},
+) {
+    val graph = appGraph()
+    val vm: WorkoutViewModel = viewModel(factory = graph.viewModelFactory)
+    val state by vm.ui.collectAsStateWithLifecycle()
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+
+    // The person is away from the phone: the screen must not turn off mid-set.
+    DisposableEffect(Unit) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
+
+    val framing by rememberFraming(graph.poseStream)
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val snapshot = state.snapshot
+    val runningButtons: @Composable (SessionSnapshot) -> Unit = { current ->
+        RunningButtons(
+            state = state,
+            snapshot = current,
+            onFinish = vm::finishExercise,
+            onStartRounds = vm::startRounds,
+            onSkipRest = vm::skipRest,
+            onToggleSide = vm::toggleNextSide,
+        )
+    }
+
+    fun leaveExercise() {
+        vm.commitToWorkout()
+        onAnotherExercise()
+    }
+
+    fun finishWorkout() {
+        scope.launch {
+            vm.commitToWorkout()
+            val workoutId = graph.saveCurrentWorkout()
+            if (workoutId != null) onWorkoutSaved(workoutId) else onDiscard()
+        }
+    }
+
+    BackHandler(enabled = state.stage == WorkoutViewModel.Stage.DETECTING) { leaveExercise() }
+    BackHandler(enabled = state.stage == WorkoutViewModel.Stage.RUNNING) { vm.finishExercise() }
+    BackHandler(enabled = state.stage == WorkoutViewModel.Stage.FINISH) { leaveExercise() }
+
+    Box(Modifier.fillMaxSize()) {
+        CameraPanelScreen(
+            stream = graph.poseStream,
+            model = settings.model,
+            frontCamera = settings.frontCamera,
+            showSkeleton = settings.showSkeleton,
+            panel = {
+                when (state.stage) {
+                    WorkoutViewModel.Stage.PREP -> FramingCard(framing = framing, error = state.error) {
+                        Text("${state.exerciseName} · ${state.weightKg} кг", style = MaterialTheme.typography.titleSmall)
+                        Text(state.description, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "После нажатия будет отсчёт три секунды",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    WorkoutViewModel.Stage.DETECTING -> DetectingPanel(
+                        state = state,
+                        onChoose = vm::chooseCandidate,
+                        onPickManually = ::leaveExercise,
+                        onTeach = onTeach,
+                    )
+
+                    // Wide, the status and the buttons stand beside the preview, so that nothing covers the person.
+                    WorkoutViewModel.Stage.RUNNING ->
+                        if (landscape && snapshot != null) RunningPanel(state, snapshot) { vm.rate(state.sets.lastIndex, it) } else Unit
+
+                    else -> Unit
+                }
+            },
+            action = {
+                when (state.stage) {
+                    WorkoutViewModel.Stage.PREP ->
+                        StartButton(framing = framing, label = "Начать", onStart = vm::startCountdown)
+
+                    WorkoutViewModel.Stage.RUNNING ->
+                        if (landscape && snapshot != null) runningButtons(snapshot) else Unit
+
+                    else -> Unit
+                }
+            },
+        ) {
+            when (state.stage) {
+                WorkoutViewModel.Stage.PREP -> PlacementGuide(framing, graph.poseStream)
+
+                WorkoutViewModel.Stage.COUNTDOWN -> CountdownOverlay(state.countdown)
+
+                WorkoutViewModel.Stage.DETECTING -> DetectingStatus(state)
+
+                WorkoutViewModel.Stage.RUNNING -> snapshot?.let {
+                    RunningOverlay(
+                        state = state,
+                        snapshot = it,
+                        wide = landscape,
+                        onRate = { rating -> vm.rate(state.sets.lastIndex, rating) },
+                        buttons = { runningButtons(it) },
+                    )
+                }
+
+                WorkoutViewModel.Stage.FINISH -> Unit
+            }
+        }
+
+        // Over the whole screen, not only over the preview: the person has stepped away by now.
+        if (state.stage == WorkoutViewModel.Stage.FINISH) {
+            FinishSheet(
+                state = state,
+                onRate = vm::rate,
+                onNote = vm::setDebugNote,
+                onAnother = ::leaveExercise,
+                onFinishWorkout = ::finishWorkout,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Getting into the frame
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun BoxScope.CountdownOverlay(secondsLeft: Int) {
+    Column(
+        modifier = Modifier.align(Alignment.Center),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "$secondsLeft",
+            style = MaterialTheme.typography.displayLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Caption("Приготовьтесь", align = TextAlign.Center)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recognising an exercise that was not chosen
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun BoxScope.DetectingStatus(state: WorkoutViewModel.UiState) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .statusBarsPadding()
+            .padding(12.dp)
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Caption("Определение упражнения")
+            Caption("${state.weightKg} кг")
+        }
+        if (!state.personVisible) Caption("Человека нет в кадре")
+        state.error?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    if (state.candidates.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.detectionNote != null) {
+                Text(
+                    state.detectionNote,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Text(
+                    "Покажите упражнение",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Caption("Начните выполнять — узнаю по первым повторениям", align = TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** What the movement looks like, and the ways out when it does not; shown under the preview. */
+@Composable
+private fun DetectingPanel(
+    state: WorkoutViewModel.UiState,
+    onChoose: (exerciseId: Long) -> Unit,
+    onPickManually: () -> Unit,
+    onTeach: () -> Unit,
+) = PanelCard {
+    if (state.candidates.isNotEmpty()) {
+        Text("Похоже на:", style = MaterialTheme.typography.titleMedium)
+        state.candidates.forEach { exercise ->
+            Button(
+                onClick = { onChoose(exercise.id) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
+                Text(exercise.name, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+    // A movement nobody has shown yet is taught by showing a clip of it.
+    if (state.detectionNote != null) {
+        OutlinedButton(onClick = onTeach, modifier = Modifier.fillMaxWidth()) {
+            Text("Показать образец на камеру")
+        }
+    }
+    OutlinedButton(onClick = onPickManually, modifier = Modifier.fillMaxWidth()) {
+        Text("Выбрать из списка")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Counting
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun BoxScope.RunningOverlay(
+    state: WorkoutViewModel.UiState,
+    snapshot: SessionSnapshot,
+    wide: Boolean,
+    onRate: (SetRating) -> Unit,
+    buttons: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .statusBarsPadding()
+            .padding(12.dp)
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Caption(state.exerciseName)
+            Caption("${state.weightKg} кг")
+        }
+        state.lastSpoken?.let { Caption("Сказано: $it") }
+        if (!state.personVisible) Caption("Человека нет в кадре")
+        state.error?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
+    // Wide, the status and the buttons stand in the panel beside the preview.
+    if (wide) return
+
+    Column(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            bigText(state, snapshot),
+            style = MaterialTheme.typography.displayLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Caption(subText(state, snapshot), align = TextAlign.Center)
+        pauseWarning(snapshot)?.let { Caption(it, align = TextAlign.Center) }
+
+        if (asksRating(state, snapshot)) {
+            Spacer(Modifier.height(8.dp))
+            Text("Как было?", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SetRating.entries.forEach { rating ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onRate(rating) },
+                        label = { Text(rating.label) },
+                    )
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .navigationBarsPadding()
+            .padding(12.dp)
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        state.debug?.let { Caption(debugText(it)) }
+        buttons()
+    }
+}
+
+private fun asksRating(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot): Boolean =
+    state.mode != CountingMode.TIME &&
+        snapshot.phase == SessionPhase.RESTING &&
+        state.sets.lastOrNull()?.rating == null
+
+/** The count or the time left and what is going on, in the panel beside the preview. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RunningPanel(
+    state: WorkoutViewModel.UiState,
+    snapshot: SessionSnapshot,
+    onRate: (SetRating) -> Unit,
+) = PanelCard {
+    Text(
+        bigText(state, snapshot),
+        style = MaterialTheme.typography.displayLarge,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        subText(state, snapshot),
+        style = MaterialTheme.typography.titleSmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    pauseWarning(snapshot)?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    }
+
+    if (asksRating(state, snapshot)) {
+        Text("Как было?", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SetRating.entries.forEach { rating ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onRate(rating) },
+                    label = { Text(rating.label) },
+                )
+            }
+        }
+    }
+
+    state.debug?.let { Text(debugText(it), style = MaterialTheme.typography.bodySmall) }
+}
+
+/** Buttons that steer the exercise while it is counted. */
+@Composable
+private fun RunningButtons(
+    state: WorkoutViewModel.UiState,
+    snapshot: SessionSnapshot,
+    onFinish: () -> Unit,
+    onStartRounds: () -> Unit,
+    onSkipRest: () -> Unit,
+    onToggleSide: () -> Unit,
+) {
+    val timed = state.mode == CountingMode.TIME
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            timed && snapshot.phase == SessionPhase.READY -> {
+                if (state.unilateral) {
+                    OutlinedButton(onClick = onToggleSide, modifier = Modifier.fillMaxWidth()) {
+                        Text("Начать с другой стороны")
+                    }
+                }
+                Button(onClick = onStartRounds, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text("Старт")
+                }
+            }
+
+            timed && snapshot.phase == SessionPhase.RESTING -> {
+                OutlinedButton(onClick = onSkipRest, modifier = Modifier.fillMaxWidth()) {
+                    Text("Пропустить отдых")
+                }
+            }
+        }
+
+        if (snapshot.phase == SessionPhase.DONE) {
+            Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Готово")
+            }
+        } else {
+            OutlinedButton(onClick = onFinish, modifier = Modifier.fillMaxWidth()) {
+                Text("Завершить упражнение")
+            }
+        }
+    }
+}
+
+private fun secondsLeft(milliseconds: Long): Int = ((milliseconds + 999) / 1000).toInt()
+
+/** How long before a silence closes the set its countdown appears on the screen. */
+private const val PAUSE_WARNING_MS = 5_000L
+
+/** The set is about to be closed for silence: shown so that the switch to rest does not come as a surprise. */
+private fun pauseWarning(snapshot: SessionSnapshot): String? {
+    val left = snapshot.pauseRemainingMs
+    if (snapshot.phase != SessionPhase.ACTIVE || left <= 0L || left > PAUSE_WARNING_MS) return null
+    return "До конца подхода ${Ru.seconds(secondsLeft(left))}"
+}
+
+private fun sideLabel(side: BodySide?): String = side?.let { " · ${it.label} сторона" } ?: ""
+
+private fun bigText(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot): String =
+    when (snapshot.phase) {
+        SessionPhase.WAITING, SessionPhase.ACTIVE -> "${snapshot.repsInSet}"
+        SessionPhase.RESTING -> "${secondsLeft(snapshot.restRemainingMs)}"
+        SessionPhase.READY -> "Готовы?"
+        SessionPhase.COUNTDOWN -> "${snapshot.countdownSecondsLeft}"
+        SessionPhase.WORK -> "${secondsLeft(snapshot.workRemainingMs)}"
+        SessionPhase.DONE -> "${snapshot.totalReps}"
+    }
+
+private fun subText(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot): String =
+    when (snapshot.phase) {
+        SessionPhase.WAITING -> "Начинайте — считаю повторения"
+
+        SessionPhase.ACTIVE ->
+            "Подход ${snapshot.setNumber} · всего ${Ru.reps(snapshot.totalReps)}${sideLabel(snapshot.side)}"
+
+        SessionPhase.RESTING ->
+            if (state.mode == CountingMode.TIME) {
+                "Отдых · следующий круг начнётся сам"
+            } else {
+                "Подход ${snapshot.setNumber} завершён: ${Ru.reps(snapshot.repsInSet)}${sideLabel(snapshot.side)}. Отдых"
+            }
+
+        SessionPhase.READY -> "Нажмите «Старт», когда будете готовы${sideLabel(state.nextSide)}"
+
+        SessionPhase.COUNTDOWN -> "Приготовьтесь · круг ${snapshot.round}${sideLabel(snapshot.side)}"
+
+        SessionPhase.WORK -> {
+            val of = if (snapshot.roundsTotal > 0) " из ${snapshot.roundsTotal}" else ""
+            "Круг ${snapshot.round}$of${sideLabel(snapshot.side)} · ${Ru.reps(snapshot.repsInSet)}"
+        }
+
+        SessionPhase.DONE ->
+            if (state.mode == CountingMode.TIME) "Все круги выполнены" else "Упражнение завершено"
+    }
+
+private fun debugText(info: WorkoutViewModel.DebugInfo): String =
+    "${info.signal}: ${info.value} · пороги ${info.thresholds} · ${info.fps} кадров/с\n${info.raw}"
+
+// ---------------------------------------------------------------------------------------------
+// Results of the exercise
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun FinishSheet(
+    state: WorkoutViewModel.UiState,
+    onRate: (Int, SetRating?) -> Unit,
+    onNote: (String) -> Unit,
+    onAnother: () -> Unit,
+    onFinishWorkout: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.75f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(16.dp)
+                // Wide, the screen is larger than a form should be.
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Упражнение завершено", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "${state.exerciseName} · ${state.weightKg} кг",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.sets.isEmpty()) {
+                    Text("Повторений не засчитано.", style = MaterialTheme.typography.bodyMedium)
+                }
+                state.sets.forEachIndexed { index, set ->
+                    FinishSetLine(set, onRate = { rating -> onRate(index, rating) })
+                }
+                // The person's own account is the surest way to see a wrong count.
+                if (state.debugRecording) {
+                    OutlinedTextField(
+                        value = state.debugNote,
+                        onValueChange = onNote,
+                        label = { Text("Заметка для отладки") },
+                        placeholder = { Text("Сколько повторений вышло на самом деле и что было не так") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Button(
+                    onClick = onAnother,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    Text(if (state.sets.isEmpty()) "Выбрать другое" else "Ещё упражнение")
+                }
+                if (state.sets.isNotEmpty()) {
+                    OutlinedButton(onClick = onFinishWorkout, modifier = Modifier.fillMaxWidth()) {
+                        Text("Завершить тренировку")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishSetLine(set: RecordedSet, onRate: (SetRating) -> Unit) {
+    val value = if (set.kind == SetKind.TIMED) {
+        "${set.durationMs / 1000} с"
+    } else {
+        Ru.reps(set.reps)
+    }
+    val side = set.side?.let { " · ${it.label}" } ?: ""
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Подход ${set.setNumber}$side: $value", style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SetRating.entries.forEach { rating ->
+        FilterChip(
+            selected = set.rating == rating,
+            onClick = { onRate(rating) },
+            label = { Text(rating.label) },
+        )
+            }
+        }
+    }
+}

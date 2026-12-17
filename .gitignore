@@ -8,6 +8,7 @@ local.properties
 
 # Log/OS Files
 *.log
+.DS_Store
 
 # Android Studio generated files and folders
 captures/
@@ -33,3 +34,9 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Session files of the agent workspace
+/.zcode/
+
+# Debug records copied from the phone: camera stills of the user, never for the repository
+debug_dumps/

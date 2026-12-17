@@ -1,0 +1,233 @@
+package com.example.kbell.core.model
+
+import com.example.kbell.core.pose.Posture
+
+/**
+ * Exercises that ship with the app. Ids are fixed because [Exercise.nextStepExerciseId]
+ * refers to them and saved workouts keep the id of the exercise.
+ */
+object BuiltInExercises {
+    const val SWING_TWO_HANDS = 1L
+    const val SWING_ONE_HAND = 2L
+    const val GOBLET_SQUAT = 3L
+    const val LUNGE = 4L
+    const val CLEAN = 5L
+    const val PRESS = 6L
+    const val SNATCH = 7L
+    const val ROW = 8L
+    const val GET_UP = 9L
+    const val CARRY = 10L
+
+    /*
+     * Thresholds are in torso lengths above the hips (heights) or degrees (angles). They sit
+     * roughly a third of the way from each end of the expected range, so a repetition is counted
+     * as soon as the movement clearly covers both ends. Tune them with the debug overlay.
+     *
+     * Motion templates describe the same ranges for recognising an exercise from its first
+     * repetitions. Their numbers are estimates of a real body and need the same tuning.
+     */
+    val all: List<Exercise> = listOf(
+        Exercise(
+            id = SWING_TWO_HANDS,
+            name = "Махи двумя руками",
+            description = "Гиря двумя руками: замах между ног, мах до уровня груди, руки прямые.",
+            mode = CountingMode.REPS,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR, Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.SHOULDERS),
+            rule = RepRule(SignalId.WRIST_HEIGHT, enter = -0.3, exit = 0.2),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = SWING_ONE_HAND,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.WRIST_HEIGHT,
+                low = -0.5,
+                high = 0.7,
+                arms = Arms.BOTH,
+                elbowMin = 165.0,
+                elbowMax = 175.0,
+            ),
+        ),
+        Exercise(
+            id = SWING_ONE_HAND,
+            name = "Махи одной рукой",
+            description = "Гиря в одной руке: замах между ног, мах до уровня груди.",
+            mode = CountingMode.REPS,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR, Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.SHOULDERS),
+            rule = RepRule(SignalId.WRIST_HEIGHT, enter = -0.3, exit = 0.2),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.WRIST_HEIGHT,
+                low = -0.5,
+                high = 0.7,
+                arms = Arms.ONE,
+                elbowMin = 165.0,
+                elbowMax = 175.0,
+            ),
+        ),
+        Exercise(
+            id = GOBLET_SQUAT,
+            name = "Гоблет-присед",
+            description = "Гиря у груди, присед до параллели бёдер, спина прямая.",
+            mode = CountingMode.REPS,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.QUADS, Muscle.POSTERIOR),
+            secondaryMuscles = listOf(Muscle.CORE),
+            rule = RepRule(SignalId.KNEE_ANGLE, enter = 115.0, exit = 145.0),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = LUNGE,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.KNEE_ANGLE,
+                low = 90.0,
+                high = 172.0,
+                ankleSpread = 0.8,
+            ),
+        ),
+        Exercise(
+            id = LUNGE,
+            name = "Выпады с гирей",
+            description = "Гиря у груди, шаг назад, колено почти до пола.",
+            mode = CountingMode.REPS,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.QUADS, Muscle.POSTERIOR),
+            secondaryMuscles = listOf(Muscle.CORE),
+            rule = RepRule(SignalId.HIP_HEIGHT, enter = 1.4, exit = 1.7),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.HIP_HEIGHT,
+                low = 1.15,
+                high = 1.85,
+                ankleSpread = 2.0,
+            ),
+        ),
+        Exercise(
+            id = CLEAN,
+            name = "Взятие на грудь",
+            description = "Гиря одним движением из замаха в упор у плеча, локоть прижат.",
+            mode = CountingMode.REPS,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR, Muscle.BACK),
+            secondaryMuscles = listOf(Muscle.SHOULDERS, Muscle.ARMS, Muscle.CORE),
+            rule = RepRule(SignalId.WRIST_HEIGHT, enter = -0.2, exit = 0.35),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = SNATCH,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.WRIST_HEIGHT,
+                low = -0.45,
+                high = 0.85,
+                arms = Arms.ONE,
+                elbowMin = 45.0,
+                elbowMax = 172.0,
+            ),
+        ),
+        Exercise(
+            id = PRESS,
+            name = "Жим над головой",
+            description = "Жим, швунг или толчок из упора у плеча в положение над головой.",
+            mode = CountingMode.REPS,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.SHOULDERS),
+            secondaryMuscles = listOf(Muscle.ARMS, Muscle.CORE),
+            rule = RepRule(SignalId.WRIST_HEIGHT, enter = 1.6, exit = 1.2),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.WRIST_HEIGHT,
+                low = 0.85,
+                high = 2.15,
+                arms = Arms.ONE,
+                elbowMin = 45.0,
+                elbowMax = 172.0,
+            ),
+        ),
+        Exercise(
+            id = SNATCH,
+            name = "Рывок",
+            description = "Гиря одним движением из замаха над головой, рука прямая.",
+            mode = CountingMode.REPS,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR, Muscle.SHOULDERS),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.CORE, Muscle.ARMS),
+            rule = RepRule(SignalId.WRIST_HEIGHT, enter = 0.2, exit = 1.1),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.WRIST_HEIGHT,
+                low = -0.5,
+                high = 2.15,
+                arms = Arms.ONE,
+                elbowMin = 160.0,
+                elbowMax = 176.0,
+            ),
+        ),
+        Exercise(
+            id = ROW,
+            name = "Тяга в наклоне",
+            description = "Корпус наклонён, гиря одной рукой к поясу.",
+            mode = CountingMode.REPS,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.BACK),
+            secondaryMuscles = listOf(Muscle.ARMS, Muscle.POSTERIOR),
+            rule = RepRule(SignalId.ELBOW_ANGLE, enter = 110.0, exit = 145.0),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(
+                signal = SignalId.ELBOW_ANGLE,
+                low = 50.0,
+                high = 168.0,
+                arms = Arms.ONE,
+                posture = Posture.BENT_OVER,
+            ),
+        ),
+        Exercise(
+            id = GET_UP,
+            name = "Турецкий подъём",
+            description = "Подъём с земли с гирей над головой и обратный уход. Считается по времени.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE, Muscle.SHOULDERS),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.QUADS, Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 60,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+            template = MotionTemplate(posture = Posture.LOW),
+        ),
+        Exercise(
+            id = CARRY,
+            name = "Переноска",
+            description = "Гиря в опущенной руке, ходьба с прямой спиной. Считается по времени.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE, Muscle.QUADS),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.SHOULDERS, Muscle.ARMS),
+            rule = null,
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+    )
+
+    fun byId(id: Long): Exercise? = all.firstOrNull { it.id == id }
+}
