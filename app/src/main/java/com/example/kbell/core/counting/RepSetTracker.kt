@@ -36,9 +36,15 @@ sealed interface SetEvent {
 
     data class Rep(val setNumber: Int, val count: Int) : SetEvent
 
+    /** A cycle of the signal completed, but the bell was not where the exercise holds it. */
+    data object RepRefused : SetEvent
+
     data class TargetReached(val setNumber: Int, val target: Int) : SetEvent
 
     data class SetClosed(val set: FinishedSet) : SetEvent
+
+    /** The one repetition of a set was not followed by another and had cut a rest short: it is forgotten. */
+    data class StrayRep(val setNumber: Int) : SetEvent
 
     data class RestStarted(val durationMs: Long) : SetEvent
 
@@ -52,6 +58,11 @@ sealed interface SetEvent {
  *
  * A set opens with the first repetition and closes when no repetition follows for [RepSetConfig.pauseMs].
  * For one-arm exercises switching the working side closes the current set and opens the next one.
+ *
+ * Two things keep the rest between sets from being disturbed by a movement that only looks like a
+ * repetition. When the rule keeps the bell at the chest, a cycle without it is refused. A set of
+ * one repetition that cut a rest short is forgotten when the silence closes it, and the rest runs
+ * on to where it was going.
  */
 class RepSetTracker(
     rule: RepRule,
@@ -61,12 +72,15 @@ class RepSetTracker(
         val number: Int,
         val side: BodySide?,
         val startedAtMs: Long,
+        /** End of the rest this set interrupted; null when there was none to interrupt. */
+        val interruptedRestEndMs: Long?,
     ) {
         var reps = 0
         var lastRepAtMs = startedAtMs
         var targetAnnounced = false
     }
 
+    private val needsHold = rule.bellAtChest
     private val counter = RepCounter(rule)
     private val closed = mutableListOf<FinishedSet>()
     private var current: Active? = null
@@ -125,6 +139,9 @@ class RepSetTracker(
         if (phase == RepPhase.FINISHED) return emptyList()
         val value = sample?.value ?: return emptyList()
         if (!counter.process(value)) return emptyList()
+        // The signal made a cycle, but the bell was not where the exercise holds it: a bend for
+        // the bell or a step with empty hands. The counter has already let the cycle go.
+        if (needsHold && !sample.held) return listOf(SetEvent.RepRefused)
 
         val events = mutableListOf<SetEvent>()
         var set = current
@@ -139,6 +156,8 @@ class RepSetTracker(
                 number = closed.size + 1,
                 side = if (config.unilateral) sample.side else null,
                 startedAtMs = nowMs,
+                // A rest still running is interrupted; one that is over is not.
+                interruptedRestEndMs = if (phase == RepPhase.RESTING && nowMs < restEndMs) restEndMs else null,
             )
             current = set
             restDoneAnnounced = false
@@ -165,9 +184,19 @@ class RepSetTracker(
 
         val set = current
         if (set != null && nowMs - set.lastRepAtMs >= config.pauseMs) {
+            current = null
+            val resumeRest = set.interruptedRestEndMs
+            if (set.reps == 1 && resumeRest != null) {
+                // One repetition that cut the rest short, and nothing after it: not a set. The
+                // rest runs on to where it was going, as if the repetition had not happened.
+                restEndMs = resumeRest
+                phase = RepPhase.RESTING
+                events += SetEvent.StrayRep(set.number)
+                return events
+            }
+
             val done = finished(set, set.lastRepAtMs + config.pauseMs)
             closed += done
-            current = null
             events += SetEvent.SetClosed(done)
 
             restEndMs = nowMs + config.restMs

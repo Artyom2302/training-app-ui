@@ -39,7 +39,24 @@ class WorkoutSessionManager(
     var startedAtMs: Long = 0
         private set
 
+    private val _queue = MutableStateFlow<List<ExerciseSelection>>(emptyList())
+
+    /** Exercises of the chosen set that have not started yet, the next one first. */
+    val queue: StateFlow<List<ExerciseSelection>> = _queue.asStateFlow()
+
+    /** How many exercises the chosen set had; 0 when a single exercise was chosen. */
+    var setTotal: Int = 0
+        private set
+
     val isEmpty: Boolean get() = _groups.value.isEmpty()
+
+    val hasNext: Boolean get() = _queue.value.isNotEmpty()
+
+    /** The exercise that starts after the current one, when a set was chosen. */
+    val next: ExerciseSelection? get() = _queue.value.firstOrNull()
+
+    /** Place of the current exercise in the chosen set, from 1; 0 for a single exercise. */
+    val setPosition: Int get() = setTotal - _queue.value.size
 
     fun begin() {
         if (startedAtMs == 0L) startedAtMs = clock()
@@ -50,11 +67,21 @@ class WorkoutSessionManager(
         _groups.update { it + group }
     }
 
-    /** The next exercise is known; any pending automatic recognition is dropped. */
+    /** The next exercise is known; any pending automatic recognition and set are dropped. */
     fun choose(selection: ExerciseSelection) {
         begin()
         this.selection = selection
         autoWeightKg = null
+        dropSet()
+    }
+
+    /** The exercise about to start and the ones that follow it in the chosen set. */
+    fun chooseAll(first: ExerciseSelection, rest: List<ExerciseSelection>) {
+        begin()
+        selection = first
+        autoWeightKg = null
+        _queue.value = rest
+        setTotal = 1 + rest.size
     }
 
     /** The next exercise will be recognised from the movement; only its weight is known. */
@@ -62,6 +89,36 @@ class WorkoutSessionManager(
         begin()
         selection = null
         autoWeightKg = weightKg
+        dropSet()
+    }
+
+    /** Makes the first waiting exercise the current one. Returns false when nothing waits. */
+    fun advance(): Boolean {
+        val waiting = _queue.value
+        val upcoming = waiting.firstOrNull() ?: return false
+        selection = upcoming
+        _queue.value = waiting.drop(1)
+        return true
+    }
+
+    /** Drops the first waiting exercise; the set goes on with the one after it. */
+    fun skipNext() {
+        _queue.update { it.drop(1) }
+    }
+
+    /**
+     * The current exercise was left undone, as when "back" leaves its framing screen: it is the
+     * first of the set again. Nothing happens without a set.
+     */
+    fun putBack() {
+        val current = selection ?: return
+        if (setTotal == 0) return
+        _queue.update { listOf(current) + it }
+    }
+
+    private fun dropSet() {
+        _queue.value = emptyList()
+        setTotal = 0
     }
 
     fun reset() {
@@ -69,5 +126,6 @@ class WorkoutSessionManager(
         startedAtMs = 0
         selection = null
         autoWeightKg = null
+        dropSet()
     }
 }

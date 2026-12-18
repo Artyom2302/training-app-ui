@@ -71,6 +71,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val fps: Int,
     )
 
+    /** The exercise of a chosen set that starts after this one. */
+    data class NextExercise(val exerciseName: String, val weightKg: Int)
+
     data class UiState(
         val stage: Stage = Stage.PREP,
         val countdown: Int = 3,
@@ -78,6 +81,10 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val description: String = "",
         val mode: CountingMode = CountingMode.REPS,
         val weightKg: Int = 0,
+        /** Where this exercise stands in the chosen set, like "2 из 5"; null for a single exercise. */
+        val setProgress: String? = null,
+        /** The next exercise of the chosen set; null when this is the last one or the set was not chosen. */
+        val next: NextExercise? = null,
         /** True for one-arm exercises. */
         val unilateral: Boolean = false,
         /** Time mode: side of the round that starts next. */
@@ -140,6 +147,13 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val autoWeightKg = graph.session.autoWeightKg
         val selected = graph.session.selection
         if (autoWeightKg != null) prepareAuto(autoWeightKg) else selected?.let { prepare(it) }
+        val position = graph.session.setPosition
+        _ui.update {
+            it.copy(
+                setProgress = if (position > 0 && graph.session.setTotal > 1) "$position из ${graph.session.setTotal}" else null,
+                next = graph.session.next?.toNext(),
+            )
+        }
         viewModelScope.launch {
             graph.settings.settings.collect { s ->
                 settings = s
@@ -378,9 +392,23 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
 
                 SessionEvent.RestFinished -> logEvent("rest_finished")
                 SessionEvent.AllRoundsDone -> logEvent("all_rounds_done")
+
+                SessionEvent.RepRefused -> {
+                    val signals = engine?.lastSignals
+                    logEvent(
+                        "refused",
+                        "value=${fixed(1, engine?.lastSample?.value)} wristL=${fixed(2, signals?.leftWristHeight)} " +
+                            "wristR=${fixed(2, signals?.rightWristHeight)}",
+                    )
+                }
+
+                is SessionEvent.StrayRep -> logEvent("stray", "set=${event.setNumber}")
             }
         }
     }
+
+    private fun fixed(decimals: Int, value: Double?): String =
+        value?.let { String.format(Locale.ROOT, "%.${decimals}f", it) } ?: "-"
 
     /** The exercise being counted and how; the record follows its rule from now on. */
     private fun logExercise() {
@@ -389,7 +417,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val sessionConfig = sessionEngine.config
         journal?.rule = exercise.rule
         journal?.unilateral = exercise.sides == Sides.UNILATERAL
-        val rule = exercise.rule?.let { "signal=${it.signal} enter=${it.enter} exit=${it.exit}" } ?: "signal=-"
+        val rule = exercise.rule
+            ?.let { "signal=${it.signal} enter=${it.enter} exit=${it.exit} bellAtChest=${it.bellAtChest}" }
+            ?: "signal=-"
         logEvent(
             "exercise",
             "id=${exercise.id} name=\"${exercise.name}\" mode=${exercise.mode} sides=${exercise.sides} $rule " +
@@ -553,6 +583,15 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         return true
     }
 
+    /** The next exercise of the set will not be done; the one after it follows this exercise. */
+    fun skipNext() {
+        logEvent("action", "skip_next")
+        graph.session.skipNext()
+        _ui.update { it.copy(next = graph.session.next?.toNext()) }
+    }
+
+    private fun ExerciseSelection.toNext() = NextExercise(exercise.name, weightKg)
+
     private fun updateDebug(sessionEngine: SessionEngine) {
         if (settings?.debugSignals != true) return
         val rule = sessionEngine.exercise.rule
@@ -584,6 +623,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         // The camera must not hand frames to a record that is closed.
         if (graph.poseStream.frameSink === recorder) graph.poseStream.frameSink = null
         recorder?.close()
+        // Left before the exercise was over, as with "back" at the framing: the exercise has not
+        // been done, so it takes its place at the head of the set again.
+        if (_ui.value.stage != Stage.FINISH) graph.session.putBack()
         counting.close()
     }
 

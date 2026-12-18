@@ -36,9 +36,18 @@ enum class SignalId(val label: String) {
  * A rep is counted when the signal crosses [enter] on the way to the working extreme and then
  * crosses [exit] on the way back. `enter < exit` means the extreme is a low point (squat),
  * `enter > exit` means the extreme is a high point (press).
+ *
+ * [bellAtChest]: the exercise keeps the bell at the chest, and the signal does not say where the
+ * bell is. A cycle then counts only if both wrists are at the chest when it completes, so a bend
+ * for the bell or a step with empty hands is refused.
  */
 @Serializable
-data class RepRule(val signal: SignalId, val enter: Double, val exit: Double)
+data class RepRule(
+    val signal: SignalId,
+    val enter: Double,
+    val exit: Double,
+    val bellAtChest: Boolean = false,
+)
 
 enum class SetKind { REPS, TIMED }
 

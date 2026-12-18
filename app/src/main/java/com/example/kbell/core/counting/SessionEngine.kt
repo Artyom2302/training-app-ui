@@ -35,6 +35,12 @@ sealed interface SessionEvent {
 
     data class SetClosed(val set: FinishedSet) : SessionEvent
 
+    /** A cycle of the signal looked like a repetition, but the bell was not where the exercise holds it. */
+    data object RepRefused : SessionEvent
+
+    /** A lone repetition that cut a rest short was forgotten; the rest goes on. */
+    data class StrayRep(val setNumber: Int) : SessionEvent
+
     data object RestFinished : SessionEvent
 
     data object AllRoundsDone : SessionEvent
@@ -219,12 +225,18 @@ class SessionEngine(
     private fun translate(e: SetEvent): List<SessionEvent> = when (e) {
         is SetEvent.SetOpened -> emptyList()
         is SetEvent.Rep -> listOf(SessionEvent.Speech(e.count.toString(), flush = true))
+        SetEvent.RepRefused -> listOf(SessionEvent.RepRefused)
         is SetEvent.TargetReached -> listOf(SessionEvent.Speech("Цель выполнена"))
         is SetEvent.SetClosed -> listOf(
             SessionEvent.Speech(
                 "Подход ${e.set.setNumber} завершён. ${Ru.reps(e.set.reps)}${sideSuffix(e.set.side)}.",
             ),
             SessionEvent.SetClosed(e.set),
+        )
+
+        is SetEvent.StrayRep -> listOf(
+            SessionEvent.Speech("Не считаю. Отдых продолжается"),
+            SessionEvent.StrayRep(e.setNumber),
         )
 
         is SetEvent.RestStarted -> listOf(

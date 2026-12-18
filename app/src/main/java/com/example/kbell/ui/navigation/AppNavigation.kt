@@ -28,7 +28,8 @@ object Routes {
 }
 
 /**
- * The whole flow: home → pick an exercise → workout → either the next exercise or the summary.
+ * The whole flow: home → pick an exercise or a set of them → workout → the next exercise of the
+ * set, the list, or the summary.
  * The summary of a past workout is the same screen, opened from the history. Showing a new
  * exercise opens from wherever an unknown movement turns up.
  */
@@ -51,7 +52,13 @@ fun KbellNavigation() {
         composable(Routes.PICK) {
             PickScreen(
                 onBack = { navController.popBackStack() },
-                onNext = { navController.navigate(Routes.WORKOUT) },
+                onNext = {
+                    // The workout replaces the list: a list left underneath would come back stale
+                    // on "back" from the next one, with a set that was already run.
+                    navController.navigate(Routes.WORKOUT) {
+                        popUpTo(Routes.PICK) { inclusive = true }
+                    }
+                },
             )
         }
 
@@ -60,6 +67,12 @@ fun KbellNavigation() {
                 onAnotherExercise = {
                     // Replace the workout screen, so "back" from the pick screen leads home.
                     navController.navigate(Routes.PICK) {
+                        popUpTo(Routes.WORKOUT) { inclusive = true }
+                    }
+                },
+                onNextExercise = {
+                    // The next exercise of the set replaces this screen; "back" from its framing leads home.
+                    navController.navigate(Routes.WORKOUT) {
                         popUpTo(Routes.WORKOUT) { inclusive = true }
                     }
                 },

@@ -134,6 +134,43 @@ class SessionEngineTest {
     }
 
     @Test
+    fun `a squat cycle without the bell at the chest is refused`() {
+        val engine = SessionEngine(BuiltInExercises.byId(BuiltInExercises.GOBLET_SQUAT)!!, config())
+        // Standing -> bottom -> standing with empty hands, as when sitting down and getting up.
+        val events = drive(engine, startMs = 0, frames = 4 * FRAMES_PER_CYCLE) { t ->
+            val knee = 127.5 + 47.5 * Math.cos(phaseOf(t))
+            signals(t, 0.0).copy(leftKneeAngle = knee, rightKneeAngle = knee)
+        }
+        assertEquals(0, engine.totalReps)
+        assertEquals(4, events.filterIsInstance<SessionEvent.RepRefused>().size)
+        assertEquals(SessionPhase.WAITING, engine.snapshot().phase)
+    }
+
+    @Test
+    fun `a lone repetition during the rest is not a set and the rest goes on`() {
+        val engine = SessionEngine(BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!, config())
+        drive(engine, startMs = 0, frames = 3 * FRAMES_PER_CYCLE) { signals(it, swingValue(it)) }
+        val restStart = engine.lastSignals!!.timestampMs + 20_000
+        engine.onTick(restStart)
+
+        // Thirty seconds into the rest: one repetition, then silence.
+        drive(engine, startMs = restStart + 30_000, frames = FRAMES_PER_CYCLE) { signals(it, swingValue(it)) }
+        assertEquals(4, engine.totalReps)
+
+        val strayAt = engine.lastSignals!!.timestampMs
+        val events = engine.onTick(strayAt + 20_000)
+        assertTrue(events.filterIsInstance<SessionEvent.SetClosed>().isEmpty())
+        assertEquals(1, events.filterIsInstance<SessionEvent.StrayRep>().size)
+        assertTrue(events.filterIsInstance<SessionEvent.Speech>().any { it.text == "Не считаю. Отдых продолжается" })
+        assertEquals(1, engine.sets.size)
+        assertEquals(3, engine.totalReps)
+
+        val state = events.lastState()
+        assertEquals(SessionPhase.RESTING, state.phase)
+        assertEquals(restStart + 60_000 - (strayAt + 20_000), state.restRemainingMs)
+    }
+
+    @Test
     fun `time mode without a rule counts rounds instead of reps`() {
         val exercise = BuiltInExercises.byId(BuiltInExercises.GET_UP)!!
         assertEquals(CountingMode.TIME, exercise.mode)

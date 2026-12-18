@@ -43,4 +43,8 @@ class RangeWindow(private val windowMs: Long) {
             }
             return hi - lo
         }
+
+    /** The largest value of the window; negative infinity while it is empty. */
+    val max: Double
+        get() = if (items.isEmpty()) Double.NEGATIVE_INFINITY else items.maxOf { it.second }
 }

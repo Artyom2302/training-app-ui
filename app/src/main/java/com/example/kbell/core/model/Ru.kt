@@ -19,6 +19,8 @@ object Ru {
 
     fun sets(n: Int) = plural(n, "подход", "подхода", "подходов")
 
+    fun exercises(n: Int) = plural(n, "упражнение", "упражнения", "упражнений")
+
     fun minutesSeconds(totalSeconds: Int): String {
         if (totalSeconds < 60) return seconds(totalSeconds)
         val m = totalSeconds / 60

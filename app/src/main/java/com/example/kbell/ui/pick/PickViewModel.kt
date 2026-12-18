@@ -13,7 +13,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
-/** Choosing the next exercise of a workout: the exercise, the kettlebell and the set-up. */
+/**
+ * Choosing the next exercise of a workout: the exercise, the kettlebell and the set-up.
+ *
+ * The list works in one of two ways. One exercise is chosen, as before. Or a set is collected:
+ * the exercises are tapped in the order they should follow, each with its own kettlebell, and
+ * the workout then leads through them one by one.
+ */
 class PickViewModel(private val graph: AppGraph) : ViewModel() {
     data class Selection(
         val exercise: Exercise? = null,
@@ -31,12 +37,47 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
     /** The exercise tapped in the list together with its options. */
     val selection: StateFlow<Selection> = _selection.asStateFlow()
 
+    /** True while the list collects a set of exercises instead of one. */
+    private val _setMode = MutableStateFlow(graph.session.hasNext)
+    val setMode: StateFlow<Boolean> = _setMode.asStateFlow()
+
+    /** The exercises of the set in the order they were tapped, each with its own options. */
+    private val _set = MutableStateFlow(graph.session.queue.value.map { it.toPick() })
+    val set: StateFlow<List<Selection>> = _set.asStateFlow()
+
+    /** The exercise of the set whose options are open: the last one tapped. */
+    private val _focusedId = MutableStateFlow(_set.value.lastOrNull()?.exercise?.id)
+    val focusedId: StateFlow<Long?> = _focusedId.asStateFlow()
+
     val exercises: StateFlow<List<Exercise>> = graph.repository.observeExercises()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Available kettlebell weights in kilograms, ascending. */
     val kettlebells: StateFlow<List<Int>> = graph.repository.observeKettlebells()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun setSetMode(enabled: Boolean) {
+        _setMode.value = enabled
+    }
+
+    /** A tap on a card: in a set it adds the exercise and opens its options, otherwise it chooses it. */
+    fun tap(exercise: Exercise) {
+        if (_setMode.value) {
+            _focusedId.value = exercise.id
+            if (_set.value.none { it.exercise?.id == exercise.id }) {
+                _set.update {
+                    it + Selection(
+                        exercise = exercise,
+                        weightKg = _selection.value.weightKg.inInventory(),
+                        workSeconds = exercise.workSeconds,
+                        restSeconds = exercise.restSeconds,
+                    )
+                }
+            }
+            return
+        }
+        choose(exercise)
+    }
 
     fun choose(exercise: Exercise) {
         _selection.update { current ->
@@ -59,22 +100,42 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
+    fun removeFromSet(exerciseId: Long) {
+        _set.update { list -> list.filterNot { it.exercise?.id == exerciseId } }
+        if (_focusedId.value == exerciseId) _focusedId.value = _set.value.lastOrNull()?.exercise?.id
+    }
+
     private fun Int.inInventory(): Int = if (this in kettlebells.value) this else kettlebells.value.firstOrNull() ?: FALLBACK_WEIGHT
 
-    fun setWeight(weightKg: Int) = _selection.update { it.copy(weightKg = weightKg) }
+    private fun updateSelection(transform: (Selection) -> Selection) {
+        if (_setMode.value) {
+            val id = _focusedId.value ?: return
+            _set.update { list -> list.map { if (it.exercise?.id == id) transform(it) else it } }
+        } else {
+            _selection.update(transform)
+        }
+    }
+
+    fun setWeight(weightKg: Int) = updateSelection { it.copy(weightKg = weightKg) }
 
     /** Null means no target: the set ends only by the pause. */
-    fun setTargetReps(reps: Int?) = _selection.update { it.copy(targetReps = reps) }
+    fun setTargetReps(reps: Int?) = updateSelection { it.copy(targetReps = reps) }
 
-    fun setWorkSeconds(seconds: Int) = _selection.update { it.copy(workSeconds = seconds.coerceIn(10, 600)) }
+    fun setWorkSeconds(seconds: Int) = updateSelection { it.copy(workSeconds = seconds.coerceIn(10, 600)) }
 
-    fun setRestSeconds(seconds: Int) = _selection.update { it.copy(restSeconds = seconds.coerceIn(0, 600)) }
+    fun setRestSeconds(seconds: Int) = updateSelection { it.copy(restSeconds = seconds.coerceIn(0, 600)) }
 
     /** Zero means unlimited rounds. */
-    fun setRounds(rounds: Int) = _selection.update { it.copy(rounds = rounds.coerceIn(0, 50)) }
+    fun setRounds(rounds: Int) = updateSelection { it.copy(rounds = rounds.coerceIn(0, 50)) }
 
     /** Stores the choice for the workout screen. Returns false if nothing is selected. */
     fun confirm(): Boolean {
+        if (_setMode.value) {
+            val chosen = _set.value.map { it.toWorkout() }
+            if (chosen.isEmpty()) return false
+            graph.session.chooseAll(chosen.first(), chosen.drop(1))
+            return true
+        }
         val current = _selection.value
         if (current.auto) {
             graph.session.chooseAuto(current.weightKg)
@@ -94,6 +155,24 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         )
         return true
     }
+
+    private fun Selection.toWorkout() = ExerciseSelection(
+        exercise = checkNotNull(exercise),
+        weightKg = weightKg,
+        targetReps = targetReps,
+        workSeconds = workSeconds,
+        restSeconds = restSeconds,
+        rounds = rounds,
+    )
+
+    private fun ExerciseSelection.toPick() = Selection(
+        exercise = exercise,
+        weightKg = weightKg,
+        targetReps = targetReps,
+        workSeconds = workSeconds,
+        restSeconds = restSeconds,
+        rounds = rounds,
+    )
 
     companion object {
         const val DEFAULT_ROUNDS = 5

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,10 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +69,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun WorkoutScreen(
     onAnotherExercise: () -> Unit,
+    onNextExercise: () -> Unit,
     onWorkoutSaved: (workoutId: Long) -> Unit,
     onDiscard: () -> Unit,
     onTeach: () -> Unit = {},
@@ -102,6 +107,13 @@ fun WorkoutScreen(
         onAnotherExercise()
     }
 
+    /** The exercise is over and the next one of the chosen set starts. */
+    fun nextExercise() {
+        vm.commitToWorkout()
+        graph.session.advance()
+        onNextExercise()
+    }
+
     fun finishWorkout() {
         scope.launch {
             vm.commitToWorkout()
@@ -112,7 +124,10 @@ fun WorkoutScreen(
 
     BackHandler(enabled = state.stage == WorkoutViewModel.Stage.DETECTING) { leaveExercise() }
     BackHandler(enabled = state.stage == WorkoutViewModel.Stage.RUNNING) { vm.finishExercise() }
-    BackHandler(enabled = state.stage == WorkoutViewModel.Stage.FINISH) { leaveExercise() }
+    // At the results, "back" does what the main button does: the next exercise of the set, or the list.
+    BackHandler(enabled = state.stage == WorkoutViewModel.Stage.FINISH) {
+        if (state.next != null) nextExercise() else leaveExercise()
+    }
 
     Box(Modifier.fillMaxSize()) {
         CameraPanelScreen(
@@ -123,7 +138,10 @@ fun WorkoutScreen(
             panel = {
                 when (state.stage) {
                     WorkoutViewModel.Stage.PREP -> FramingCard(framing = framing, error = state.error) {
-                        Text("${state.exerciseName} · ${state.weightKg} кг", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            listOfNotNull(state.setProgress, state.exerciseName, "${state.weightKg} кг").joinToString(" · "),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         Text(state.description, style = MaterialTheme.typography.bodySmall)
                         Text(
                             "После нажатия будет отсчёт три секунды",
@@ -183,8 +201,11 @@ fun WorkoutScreen(
         if (state.stage == WorkoutViewModel.Stage.FINISH) {
             FinishSheet(
                 state = state,
+                next = state.next,
                 onRate = vm::rate,
                 onNote = vm::setDebugNote,
+                onNext = ::nextExercise,
+                onSkipNext = vm::skipNext,
                 onAnother = ::leaveExercise,
                 onFinishWorkout = ::finishWorkout,
             )
@@ -527,11 +548,18 @@ private fun debugText(info: WorkoutViewModel.DebugInfo): String =
 @Composable
 private fun FinishSheet(
     state: WorkoutViewModel.UiState,
+    /** The exercise of the chosen set that starts next; null when this was the last one or there was no set. */
+    next: WorkoutViewModel.NextExercise?,
     onRate: (Int, SetRating?) -> Unit,
     onNote: (String) -> Unit,
+    onNext: () -> Unit,
+    onSkipNext: () -> Unit,
     onAnother: () -> Unit,
     onFinishWorkout: () -> Unit,
 ) {
+    // Wide, the screen is short: the results and the buttons stand side by side, so the buttons
+    // stay in view next to the note.
+    val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -542,12 +570,12 @@ private fun FinishSheet(
             modifier = Modifier
                 .safeDrawingPadding()
                 .padding(16.dp)
-                // Wide, the screen is larger than a form should be.
-                .widthIn(max = 560.dp)
+                // Tall, the screen is larger than a form should be.
+                .widthIn(max = if (wide) 720.dp else 560.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val results: @Composable ColumnScope.() -> Unit = {
                 Text("Упражнение завершено", style = MaterialTheme.typography.headlineSmall)
                 Text(
                     "${state.exerciseName} · ${state.weightKg} кг",
@@ -571,18 +599,46 @@ private fun FinishSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Button(
-                    onClick = onAnother,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) {
-                    Text(if (state.sets.isEmpty()) "Выбрать другое" else "Ещё упражнение")
+            }
+            val actions: @Composable ColumnScope.() -> Unit = {
+                if (next != null) {
+                    // The name may not fit one line, so the button grows instead of clipping it.
+                    Button(
+                        onClick = onNext,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Text("Следующее: ${next.exerciseName} · ${next.weightKg} кг", textAlign = TextAlign.Center)
+                    }
+                    TextButton(onClick = onSkipNext, modifier = Modifier.fillMaxWidth()) {
+                        Text("Пропустить ${next.exerciseName}", textAlign = TextAlign.Center)
+                    }
+                } else {
+                    Button(
+                        onClick = onAnother,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        Text(if (state.sets.isEmpty()) "Выбрать другое" else "Ещё упражнение")
+                    }
                 }
                 if (state.sets.isNotEmpty()) {
                     OutlinedButton(onClick = onFinishWorkout, modifier = Modifier.fillMaxWidth()) {
                         Text("Завершить тренировку")
                     }
+                }
+            }
+            if (wide) {
+                Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), content = results)
+                    Column(Modifier.width(224.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = actions)
+                }
+            } else {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    results()
+                    actions()
                 }
             }
         }

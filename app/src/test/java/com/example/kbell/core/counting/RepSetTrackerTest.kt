@@ -159,6 +159,119 @@ class RepSetTrackerTest {
         assertTrue(tracker.onSample(null, nowMs = 0).isEmpty())
         assertEquals(0, tracker.totalReps)
     }
+
+    @Test
+    fun `a single repetition that cuts the rest short is forgotten and the rest keeps its end`() {
+        val tracker = RepSetTracker(swingRule, config())
+        feedSwings(tracker, cycles = 3)
+        val restStart = tracker.lastRepAtMs!! + 10_000
+        tracker.onTick(restStart)
+
+        // Forty seconds into the rest: one repetition, then silence.
+        feedSwings(tracker, cycles = 1, startMs = restStart + 40_000)
+        assertEquals(RepPhase.ACTIVE, tracker.phase)
+        assertEquals(4, tracker.totalReps)
+
+        val strayAt = tracker.lastRepAtMs!!
+        val events = tracker.onTick(strayAt + 10_000)
+        assertEquals(2, events.filterIsInstance<SetEvent.StrayRep>().single().setNumber)
+        assertTrue(events.filterIsInstance<SetEvent.SetClosed>().isEmpty())
+        assertEquals(RepPhase.RESTING, tracker.phase)
+        assertEquals(1, tracker.sets.size)
+        assertEquals(3, tracker.totalReps)
+        assertEquals(1, tracker.setNumber)
+
+        // The rest did not start over: it ends where it was going to.
+        assertEquals(restStart + 60_000 - (strayAt + 10_000), tracker.restRemainingMs)
+        val later = tracker.onTick(restStart + 60_000)
+        assertEquals(1, later.filterIsInstance<SetEvent.RestFinished>().size)
+    }
+
+    @Test
+    fun `a single repetition after the rest is over is a set`() {
+        val tracker = RepSetTracker(swingRule, config())
+        feedSwings(tracker, cycles = 3)
+        val restStart = tracker.lastRepAtMs!! + 10_000
+        tracker.onTick(restStart)
+        tracker.onTick(restStart + 60_000)
+
+        feedSwings(tracker, cycles = 1, startMs = restStart + 61_000)
+        val events = tracker.onTick(tracker.lastRepAtMs!! + 10_000)
+        assertTrue(events.filterIsInstance<SetEvent.StrayRep>().isEmpty())
+        assertEquals(1, events.filterIsInstance<SetEvent.SetClosed>().size)
+        assertEquals(2, tracker.sets.size)
+        assertEquals(4, tracker.totalReps)
+    }
+
+    @Test
+    fun `a lone first repetition is a set`() {
+        val tracker = RepSetTracker(swingRule, config())
+        feedSwings(tracker, cycles = 1)
+        val events = tracker.onTick(tracker.lastRepAtMs!! + 10_000)
+        assertEquals(1, events.filterIsInstance<SetEvent.SetClosed>().size)
+        assertEquals(1, tracker.sets.size)
+        assertTrue(events.filterIsInstance<SetEvent.RestStarted>().isNotEmpty())
+    }
+
+    @Test
+    fun `repetitions that cut the rest short make a set when there are several`() {
+        val tracker = RepSetTracker(swingRule, config())
+        feedSwings(tracker, cycles = 3)
+        val restStart = tracker.lastRepAtMs!! + 10_000
+        tracker.onTick(restStart)
+
+        val events = feedSwings(tracker, cycles = 5, startMs = restStart + 20_000)
+        val reps = events.filterIsInstance<SetEvent.Rep>().size
+        assertTrue(reps >= 2)
+
+        val closing = tracker.onTick(tracker.lastRepAtMs!! + 10_000)
+        val closed = closing.filterIsInstance<SetEvent.SetClosed>().single().set
+        assertEquals(2, closed.setNumber)
+        assertEquals(reps, closed.reps)
+        assertTrue(closing.filterIsInstance<SetEvent.StrayRep>().isEmpty())
+        assertTrue(closing.filterIsInstance<SetEvent.RestStarted>().isNotEmpty())
+        assertEquals(RepPhase.RESTING, tracker.phase)
+    }
+
+    @Test
+    fun `a cycle without the bell at the chest is refused and the next one counts`() {
+        val squat = RepRule(SignalId.KNEE_ANGLE, enter = 115.0, exit = 145.0, bellAtChest = true)
+        val tracker = RepSetTracker(squat, config())
+        var t = 0L
+        fun knee(angle: Double, held: Boolean): List<SetEvent> {
+            tracker.onTick(t)
+            return tracker.onSample(Sample(angle, null, held), t).also { t += FRAME_MS }
+        }
+
+        // Sitting down and standing up with empty hands: a full cycle of the knee angle.
+        knee(160.0, held = false)
+        assertTrue(knee(110.0, held = false).isEmpty())
+        assertTrue(knee(150.0, held = false).filterIsInstance<SetEvent.RepRefused>().isNotEmpty())
+        assertEquals(0, tracker.totalReps)
+        assertEquals(RepPhase.WAITING, tracker.phase)
+
+        // Racking the bell later does not complete the refused cycle.
+        assertTrue(knee(160.0, held = true).isEmpty())
+        assertEquals(0, tracker.totalReps)
+
+        knee(110.0, held = true)
+        assertEquals(1, knee(150.0, held = true).filterIsInstance<SetEvent.Rep>().size)
+        assertEquals(1, tracker.totalReps)
+    }
+
+    @Test
+    fun `a rule that does not keep the bell at the chest counts any cycle`() {
+        val tracker = RepSetTracker(swingRule, config())
+        var t = 0L
+        fun wrist(height: Double): List<SetEvent> {
+            tracker.onTick(t)
+            return tracker.onSample(Sample(height, null, held = false), t).also { t += FRAME_MS }
+        }
+
+        wrist(0.8)
+        assertTrue(wrist(-0.5).isEmpty())
+        assertEquals(1, wrist(0.8).filterIsInstance<SetEvent.Rep>().size)
+    }
 }
 
 class TimedRoundTrackerTest {
@@ -287,5 +400,8 @@ class RuTest {
         assertEquals("21 повторение", Ru.reps(21))
         assertEquals("60 секунд", Ru.seconds(60))
         assertEquals("3 подхода", Ru.sets(3))
+        assertEquals("1 упражнение", Ru.exercises(1))
+        assertEquals("3 упражнения", Ru.exercises(3))
+        assertEquals("5 упражнений", Ru.exercises(5))
     }
 }
