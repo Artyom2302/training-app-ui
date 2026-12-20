@@ -116,7 +116,7 @@ class SessionEngine(
 
         val events = mutableListOf<SessionEvent>()
         repTracker?.onSample(sample, signals.timestampMs)?.forEach { events += translate(it) }
-        timedTracker?.onSample(sample)?.forEach { events += translate(it) }
+        timedTracker?.onSample(sample, signals.timestampMs)?.forEach { events += translate(it) }
         return events.withState()
     }
 

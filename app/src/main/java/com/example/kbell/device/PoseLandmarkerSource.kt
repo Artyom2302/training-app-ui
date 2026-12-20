@@ -37,8 +37,10 @@ class PoseLandmarkerSource(
     /** True while frames come from another source; the camera then keeps quiet. */
     private val externalSource: () -> Boolean = { false },
 ) {
+    /** Models of the MediaPipe pose landmarker, all with the same person detector; the networks for the 33 points differ. */
     enum class Model(val assetPath: String, val label: String) {
         FULL("pose_landmarker_full.task", "Точная"),
+        HEAVY("pose_landmarker_heavy.task", "Тяжёлая"),
         LITE("pose_landmarker_lite.task", "Быстрая"),
     }
 
@@ -69,7 +71,10 @@ class PoseLandmarkerSource(
         if (poses.isEmpty() || worlds.isEmpty()) {
             onFrame(PoseFrame.empty(ts, w, h))
         } else {
-            onFrame(PoseFrame(ts, toWorld(worlds[0]), toImage(poses[0], w, h), w, h))
+            val pose = poses[0]
+            // A point without an estimate counts as seen.
+            val visibility = pose.map { it.visibility().orElse(1f) }
+            onFrame(PoseFrame(ts, toWorld(worlds[0]), toImage(pose, w, h), w, h, visibility))
         }
         countResult()
     }

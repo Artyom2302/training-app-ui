@@ -128,10 +128,10 @@ class TimedRoundTracker(
         return onTick(nowMs)
     }
 
-    fun onSample(sample: Sample?): List<TimedEvent> {
+    fun onSample(sample: Sample?, nowMs: Long): List<TimedEvent> {
         val c = counter ?: return emptyList()
         val value = sample?.value ?: return emptyList()
-        if (!inWork || !c.process(value)) return emptyList()
+        if (!inWork || !c.process(value, nowMs)) return emptyList()
         reps++
         return listOf(TimedEvent.Rep(upcomingRound, reps))
     }

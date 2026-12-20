@@ -172,7 +172,7 @@ class RepSetTracker(
     fun onSample(sample: Sample?, nowMs: Long): List<SetEvent> {
         if (phase == RepPhase.FINISHED) return emptyList()
         val value = sample?.value ?: return emptyList()
-        if (!counter.process(value)) return emptyList()
+        if (!counter.process(value, nowMs)) return emptyList()
         // The signal made a cycle, but the bell was not where the exercise holds it: a bend for
         // the bell or a step with empty hands. The counter has already let the cycle go.
         if (needsHold && !sample.held) return listOf(SetEvent.RepRefused)

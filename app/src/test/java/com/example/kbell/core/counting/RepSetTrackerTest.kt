@@ -339,7 +339,8 @@ class RepSetTrackerTest {
         assertEquals(0, tracker.totalReps)
         assertEquals(RepPhase.WAITING, tracker.phase)
 
-        // Racking the bell later does not complete the refused cycle.
+        // Racking the bell a second later does not complete the refused cycle.
+        t += 1_000
         assertTrue(knee(160.0, held = true).isEmpty())
         assertEquals(0, tracker.totalReps)
 
@@ -387,16 +388,17 @@ class TimedRoundTrackerTest {
     @Test
     fun `reps are counted only inside the work interval`() {
         val t = tracker()
-        t.onSample(Sample(1.0, null))
+        t.onSample(Sample(1.0, null), nowMs = 0)
         t.start(0)
         t.onTick(1_500)
-        t.onSample(Sample(1.8, null))
+        t.onSample(Sample(1.8, null), nowMs = 1_500)
         t.onTick(3_000)
         // First press: up and down.
-        t.onSample(Sample(1.8, null))
-        t.onSample(Sample(1.1, null))
-        t.onSample(Sample(1.8, null))
-        t.onSample(Sample(1.1, null))
+        t.onSample(Sample(1.8, null), nowMs = 3_000)
+        t.onSample(Sample(1.1, null), nowMs = 3_100)
+        // Second press 600 ms later; one that follows at once is not a repetition.
+        t.onSample(Sample(1.8, null), nowMs = 3_600)
+        t.onSample(Sample(1.1, null), nowMs = 3_700)
         assertEquals(2, t.totalReps)
     }
 
@@ -405,8 +407,8 @@ class TimedRoundTrackerTest {
         val t = tracker(rounds = 2)
         t.start(0)
         t.onTick(3_000)
-        t.onSample(Sample(1.8, null))
-        t.onSample(Sample(1.1, null))
+        t.onSample(Sample(1.8, null), nowMs = 3_000)
+        t.onSample(Sample(1.1, null), nowMs = 3_100)
 
         val events = t.onTick(43_000)
         val closed = events.filterIsInstance<TimedEvent.RoundClosed>().single().set

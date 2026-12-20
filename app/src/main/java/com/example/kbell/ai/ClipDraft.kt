@@ -165,7 +165,7 @@ object ClipDraft {
         var reps = 0
         for (s in clip) {
             val sample = feed.sample(rule, unilateral, feed.update(s)) ?: continue
-            if (counter.process(sample.value)) reps++
+            if (counter.process(sample.value, s.timestampMs)) reps++
         }
         return reps
     }

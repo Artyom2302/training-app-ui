@@ -92,7 +92,8 @@ def unpack(target):
 
 
 def parse_skeleton(path):
-    """Frames of skeleton.txt: the time, the frame size and the place of each of the 33 points."""
+    """Frames of skeleton.txt: the time, the frame size and the place of each of the 33 points.
+    The newer builds write the visibility of each point after them."""
     frames = []
     with open(path, encoding="utf-8") as f:
         for raw in f:
@@ -100,10 +101,13 @@ def parse_skeleton(path):
             if len(parts) < 3 + 33 * 6:
                 continue
             try:
-                frames.append({
+                frame = {
                     "t": int(parts[0]), "w": int(parts[1]), "h": int(parts[2]),
                     "p": [float(x) for x in parts[3:3 + 33 * 6]],
-                })
+                }
+                if len(parts) >= 3 + 33 * 7 and parts[3 + 33 * 6] == "v":
+                    frame["v"] = [float(x) for x in parts[4 + 33 * 6:4 + 33 * 7]]
+                frames.append(frame)
             except ValueError:
                 continue
     return frames
@@ -141,6 +145,55 @@ def clip_signals(frames):
             "kneeL": _angle(world(23), world(25), world(27)), "kneeR": _angle(world(24), world(26), world(28)),
             "hip": -(hip[1] - ankle[1]) / torso,
         })
+    return out
+
+
+def tracking_quality(path):
+    """Lines about how far the points of a record can be trusted, read from the skeleton log.
+    A rigid segment keeps its length while the person moves; where the length of an arm segment
+    jumps, its points are guessed rather than seen. Visibility is written by the newer builds
+    only; its longest low stretch is what freezing the counter on it would cost."""
+    if not os.path.isfile(path):
+        return []
+    rows = []
+    total = 0
+    for f in parse_skeleton(path):
+        total += 1
+        world = lambda i: f["p"][i * 6:i * 6 + 3]
+        mid = lambda a, b: tuple((x + y) / 2 for x, y in zip(a, b))
+        lengths = {
+            "торс": _dist(mid(world(11), world(12)), mid(world(23), world(24))),
+            "бедро": _dist(world(23), world(25)), "голень": _dist(world(25), world(27)),
+            "плечо": _dist(world(11), world(13)), "предплечье": _dist(world(13), world(15)),
+        }
+        if lengths["торс"] > 1e-6:
+            rows.append((f, lengths))
+    out = ["Слежение по журналу скелета: %d кадров с человеком из %d." % (len(rows), total)]
+    if not rows:
+        return out
+    out.append("  Длина сегмента: медиана; отклонение, до которого держится 95% кадров; доля кадров с отклонением больше 40%.")
+    for name in ("торс", "бедро", "голень", "плечо", "предплечье"):
+        values = [lengths[name] for _, lengths in rows]
+        median = statistics.median(values)
+        deviation = sorted(abs(v - median) / median for v in values)
+        out.append("    %-11s %.2f м: до %3.0f%%, разбито %s кадров." % (
+            name, median, 100 * deviation[int(len(deviation) * 0.95)],
+            percent(sum(d > 0.4 for d in deviation), len(deviation))))
+    seen = [f for f, _ in rows if "v" in f]
+    if not seen:
+        out.append("  Видимость точек в этой записи нет: её пишут более новые сборки.")
+        return out
+    out.append("  Видимость точек ниже 0.5: доля кадров и самая долгая серия подряд.")
+    for name, points in (("запястья", (15, 16)), ("локти", (13, 14)), ("бёдра", (23, 24)), ("колени", (25, 26)), ("стопы", (27, 28))):
+        longest, start, low = 0, None, 0
+        for f in seen:
+            if min(f["v"][i] for i in points) < 0.5:
+                low += 1
+                start = f["t"] if start is None else start
+                longest = max(longest, f["t"] - start)
+            else:
+                start = None
+        out.append("    %-11s %s кадров, дольше %.1f с." % (name, percent(low, len(seen)), longest / 1000))
     return out
 
 
@@ -594,6 +647,8 @@ def main():
         if torsors:
             print("Длина торса в метрах: медиана %.2f, от %.2f до %.2f (меньше — человек дальше)." % (
                 statistics.median(torsors), min(torsors), max(torsors)))
+        for line in tracking_quality(os.path.join(record, "skeleton.txt")):
+            print(line)
         for a, b in gaps[:30]:
             print("  %s–%s (%.1f с) человека в кадре не было." % (moment(a), moment(b), (b - a) / 1000))
         for a, b in stalls[:30]:

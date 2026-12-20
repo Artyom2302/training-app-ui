@@ -78,4 +78,31 @@ class LandmarkLogTest {
         val frame = PoseFrame(1, List(33) { Pt(0.1f, 0.2f, 0.3f) }, List(33) { Pt(0.4f, 0.5f, 0f) }, 480, 640)
         assertTrue(LandmarkLog.encode(frame).length < 1400)
     }
+
+    @Test
+    fun `visibility survives a round trip after the coordinates`() {
+        val points = List(33) { Pt(0.1f, 0.2f, 0.3f) }
+        val visibility = List(33) { i -> if (i == 15) 0.93f else (i * 3) / 100f }
+        val line = LandmarkLog.encode(PoseFrame(7, points, points, 480, 640, visibility))
+
+        // A reader that knows only the coordinates finds them where they have always been.
+        val numbers = line.split(' ').drop(3).take(33 * 6)
+        assertEquals(33 * 6, numbers.size)
+        assertEquals(0.1f, numbers[0].toFloat(), 1e-6f)
+
+        val decoded = LandmarkLog.decode(line)!!
+        assertEquals(visibility, decoded.visibility)
+    }
+
+    @Test
+    fun `lines without visibility, or with a damaged one, still give the coordinates`() {
+        val points = List(33) { Pt(0.1f, 0.2f, 0.3f) }
+        val old = LandmarkLog.encode(PoseFrame(7, points, points, 480, 640))
+        assertTrue(LandmarkLog.decode(old)!!.visibility.isEmpty())
+
+        val damaged = LandmarkLog.encode(PoseFrame(7, points, points, 480, 640, List(33) { 0.5f })).replace(" v 0.50 0.50", " v 0.50 oops")
+        val decoded = LandmarkLog.decode(damaged)!!
+        assertEquals(7, decoded.timestampMs.toLong())
+        assertTrue(decoded.visibility.isEmpty())
+    }
 }

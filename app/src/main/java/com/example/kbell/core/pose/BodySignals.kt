@@ -41,6 +41,11 @@ class PoseFrame(
     val image: List<Pt>,
     val imageWidth: Int = 0,
     val imageHeight: Int = 0,
+    /**
+     * How sure the landmarker is of each point, 0..1. Empty when the source does not say: the
+     * demo figure and records made before it was written.
+     */
+    val visibility: List<Float> = emptyList(),
 ) {
     val isEmpty: Boolean get() = world.isEmpty()
 

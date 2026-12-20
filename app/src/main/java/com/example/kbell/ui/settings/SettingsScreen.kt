@@ -276,7 +276,7 @@ private fun ModelChooser(current: PoseLandmarkerSource.Model, onChoose: (PoseLan
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Labelled(
             title = "Модель распознавания позы",
-            detail = "«Быстрая» помогает, если телефон нагревается или скелет запаздывает.",
+            detail = "«Быстрая» помогает, если телефон нагревается или скелет запаздывает. «Тяжёлая» точнее, но медленнее.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PoseLandmarkerSource.Model.entries.forEach { model ->
