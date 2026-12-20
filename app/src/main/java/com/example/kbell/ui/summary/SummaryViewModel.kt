@@ -32,6 +32,7 @@ data class SetRow(
 )
 
 data class ExerciseRow(
+    val exerciseId: Long,
     val name: String,
     val weightKg: Int,
     val sets: List<SetRow>,
@@ -91,6 +92,7 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
                 .groupBy { it.exerciseId to it.weightKg }
                 .map { (_, sets) ->
                     ExerciseRow(
+                        exerciseId = sets.first().exerciseId,
                         name = sets.first().exerciseName,
                         weightKg = sets.first().weightKg,
                         sets = sets.sortedBy { it.id }.map { SetRow(setText(it), ratingOf(it)) },
@@ -113,6 +115,16 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
                     periodWorkouts = window.size,
                 )
             }
+        }
+    }
+
+    /** Rates every set of one exercise of the workout; the advice is worked out anew. */
+    fun rate(row: ExerciseRow, rating: SetRating) {
+        val workoutId = loadedId ?: return
+        viewModelScope.launch {
+            graph.repository.rateExercise(workoutId, row.exerciseId, rating)
+            loadedId = null
+            load(workoutId)
         }
     }
 

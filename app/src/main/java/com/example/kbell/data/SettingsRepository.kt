@@ -32,6 +32,11 @@ data class AppSettings(
     val pauseSeconds: Int = 10,
     /** Rest announced after a set. */
     val restSeconds: Int = 60,
+    /**
+     * Without touching the phone: an exercise ends by itself once no new set follows its rest,
+     * the next one of a set starts after a spoken announcement, and a set saves the workout.
+     */
+    val autoAdvance: Boolean = true,
     val poseModel: String = PoseLandmarkerSource.Model.FULL.name,
     val frontCamera: Boolean = false,
     /** Lying on a long side: the screen, the preview and the controls turn wide. */

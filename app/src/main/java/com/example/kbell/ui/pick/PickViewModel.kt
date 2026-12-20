@@ -5,20 +5,26 @@ import androidx.lifecycle.viewModelScope
 import com.example.kbell.AppGraph
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
+import com.example.kbell.workout.DEFAULT_KETTLEBELL_KG
+import com.example.kbell.workout.DEFAULT_ROUNDS
 import com.example.kbell.workout.ExerciseSelection
+import com.example.kbell.workout.LastUsed
+import com.example.kbell.workout.asSelection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
  * Choosing the next exercise of a workout: the exercise, the kettlebell and the set-up.
  *
  * The list works in one of two ways. One exercise is chosen, as before. Or a set is collected:
  * the exercises are tapped in the order they should follow, each with its own kettlebell, and
- * the workout then leads through them one by one.
+ * the workout then leads through them one by one. An exercise comes with the kettlebell and the
+ * target it was last done with.
  */
 class PickViewModel(private val graph: AppGraph) : ViewModel() {
     data class Selection(
@@ -56,6 +62,13 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
     val kettlebells: StateFlow<List<Int>> = graph.repository.observeKettlebells()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** The kettlebell and the target each exercise was last done with; empty until the journal is read. */
+    private var lastUsed: Map<Long, LastUsed> = emptyMap()
+
+    init {
+        viewModelScope.launch { lastUsed = graph.repository.lastUsed() }
+    }
+
     fun setSetMode(enabled: Boolean) {
         _setMode.value = enabled
     }
@@ -65,14 +78,7 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         if (_setMode.value) {
             _focusedId.value = exercise.id
             if (_set.value.none { it.exercise?.id == exercise.id }) {
-                _set.update {
-                    it + Selection(
-                        exercise = exercise,
-                        weightKg = _selection.value.weightKg.inInventory(),
-                        workSeconds = exercise.workSeconds,
-                        restSeconds = exercise.restSeconds,
-                    )
-                }
+                _set.update { it + exercise.lastDone(_selection.value.weightKg) }
             }
             return
         }
@@ -80,17 +86,7 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
     }
 
     fun choose(exercise: Exercise) {
-        _selection.update { current ->
-            current.copy(
-                auto = false,
-                exercise = exercise,
-                weightKg = current.weightKg.inInventory(),
-                targetReps = null,
-                workSeconds = exercise.workSeconds,
-                restSeconds = exercise.restSeconds,
-                rounds = DEFAULT_ROUNDS,
-            )
-        }
+        _selection.update { current -> exercise.lastDone(current.weightKg) }
     }
 
     /** The exercise will be recognised from the movement; only the weight is chosen here. */
@@ -105,7 +101,12 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         if (_focusedId.value == exerciseId) _focusedId.value = _set.value.lastOrNull()?.exercise?.id
     }
 
-    private fun Int.inInventory(): Int = if (this in kettlebells.value) this else kettlebells.value.firstOrNull() ?: FALLBACK_WEIGHT
+    private fun Int.inInventory(): Int =
+        if (this in kettlebells.value) this else kettlebells.value.firstOrNull { it > 0 } ?: DEFAULT_KETTLEBELL_KG
+
+    /** How the exercise was last done; the first time it takes the weight chosen so far. */
+    private fun Exercise.lastDone(fallbackWeight: Int): Selection =
+        asSelection(lastUsed[id], kettlebells.value, fallbackWeight).toPick()
 
     private fun updateSelection(transform: (Selection) -> Selection) {
         if (_setMode.value) {
@@ -173,9 +174,4 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         restSeconds = restSeconds,
         rounds = rounds,
     )
-
-    companion object {
-        const val DEFAULT_ROUNDS = 5
-        private const val FALLBACK_WEIGHT = 16
-    }
 }

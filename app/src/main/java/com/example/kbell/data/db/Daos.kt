@@ -48,6 +48,13 @@ interface SetDao {
     @Query("SELECT * FROM sets WHERE workoutId IN (:workoutIds) ORDER BY id ASC")
     suspend fun forWorkouts(workoutIds: List<Long>): List<SetEntryEntity>
 
+    /** The newest set of every exercise: set ids grow with time. */
+    @Query("SELECT * FROM sets WHERE id IN (SELECT MAX(id) FROM sets GROUP BY exerciseId)")
+    suspend fun latestPerExercise(): List<SetEntryEntity>
+
+    @Query("UPDATE sets SET rating = :rating WHERE workoutId = :workoutId AND exerciseId = :exerciseId")
+    suspend fun rateExercise(workoutId: Long, exerciseId: Long, rating: String)
+
     @Insert
     suspend fun insertAll(items: List<SetEntryEntity>)
 }

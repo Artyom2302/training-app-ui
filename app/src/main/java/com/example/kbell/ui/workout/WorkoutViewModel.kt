@@ -12,9 +12,13 @@ import com.example.kbell.core.counting.SessionSnapshot
 import com.example.kbell.core.model.BodySide
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
+import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetRating
 import com.example.kbell.core.model.Sides
+import com.example.kbell.core.pose.AutoStart
 import com.example.kbell.core.pose.BodySignals
+import com.example.kbell.core.pose.Framing
+import com.example.kbell.core.pose.FramingCheck
 import com.example.kbell.core.pose.PoseFrame
 import com.example.kbell.core.pose.SignalComputer
 import com.example.kbell.core.recognition.DetectingSession
@@ -24,7 +28,7 @@ import com.example.kbell.data.ScreenOrientation
 import com.example.kbell.debug.SessionJournal
 import com.example.kbell.debug.SessionReport
 import com.example.kbell.device.DebugSession
-import com.example.kbell.ui.pick.PickViewModel
+import com.example.kbell.workout.DEFAULT_ROUNDS
 import com.example.kbell.workout.ExerciseGroup
 import com.example.kbell.workout.ExerciseSelection
 import com.example.kbell.workout.RecordedSet
@@ -85,11 +89,15 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val setProgress: String? = null,
         /** The next exercise of the chosen set; null when this is the last one or the set was not chosen. */
         val next: NextExercise? = null,
+        /** True while the exercise belongs to a set; a set saves the workout by itself when it is over. */
+        val inSet: Boolean = false,
         /** True for one-arm exercises. */
         val unilateral: Boolean = false,
         /** Time mode: side of the round that starts next. */
         val nextSide: BodySide? = null,
         val snapshot: SessionSnapshot? = null,
+        /** How well the person fits the frame while the exercise has not started. */
+        val framing: Framing = Framing.NO_PERSON,
         val personVisible: Boolean = true,
         val lastSpoken: String? = null,
         val debug: DebugInfo? = null,
@@ -103,6 +111,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val debugRecording: Boolean = false,
         /** What the person says went wrong, for the debug record. */
         val debugNote: String = "",
+        /** The exercise ended by itself; the screen moves on without a touch. */
+        val autoOver: Boolean = false,
     )
 
     private val voice = graph.voice
@@ -129,6 +139,16 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private var originWallMs = 0L
     private var lastPersonAtMs = 0L
 
+    /** Starts the exercise once the person stands in the frame, and takes it back if they are gone after all. */
+    private val autoStart = AutoStart()
+
+    // Written by the counting thread only.
+    private var framing = Framing.NO_PERSON
+    private var framingSeenAtMs = 0L
+
+    /** An exercise announced by voice waits this long before it may start by itself. */
+    private var startNotBeforeMs = 0L
+
     /** The debug record of the exercise and the journal that words its lines; null when not recorded. */
     @Volatile
     private var recorder: DebugSession? = null
@@ -152,6 +172,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
             it.copy(
                 setProgress = if (position > 0 && graph.session.setTotal > 1) "$position из ${graph.session.setTotal}" else null,
                 next = graph.session.next?.toNext(),
+                inSet = graph.session.setTotal > 0,
             )
         }
         viewModelScope.launch {
@@ -182,6 +203,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                     workMs = selected.workSeconds * 1000L,
                     timedRestMs = selected.restSeconds * 1000L,
                     rounds = selected.rounds,
+                    finishAfterRestMs = if (s.autoAdvance) AUTO_FINISH_MS else null,
                 ),
             )
             selection = selected
@@ -198,6 +220,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                     snapshot = sessionEngine.snapshot(),
                 )
             }
+            startPump()
         }
     }
 
@@ -216,6 +239,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                     weightKg = weightKg,
                 )
             }
+            startPump()
         }
     }
 
@@ -226,40 +250,67 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         targetReps = null,
         workMs = exercise.workSeconds * 1000L,
         timedRestMs = exercise.restSeconds * 1000L,
-        rounds = PickViewModel.DEFAULT_ROUNDS,
+        rounds = DEFAULT_ROUNDS,
     )
 
-    /** The person is in position: a three-second countdown, then the counting starts. */
-    fun startCountdown() {
+    /** The button: the countdown begins at once, whether or not the person is in the frame. */
+    fun startCountdown() = count { startCountdown(By.BUTTON) }
+
+    /** What set the exercise going. */
+    private enum class By { BUTTON, FRAME }
+
+    /**
+     * A three-second countdown, then the counting starts. The button starts it, or [tick] does
+     * once the person stands in the frame; a start from the frame is given up when nobody is
+     * there after all. Runs on the counting thread.
+     */
+    private fun startCountdown(by: By) {
         if (engine == null && detecting == null) return
         if (_ui.value.stage != Stage.PREP) return
-        originElapsedMs = SystemClock.elapsedRealtime()
+        val fromFrame = by == By.FRAME
+        _ui.update { it.copy(stage = Stage.COUNTDOWN, countdown = 3) }
+        count {
+            for (n in 3 downTo 1) {
+                _ui.update { it.copy(countdown = n) }
+                voice.speak(n.toString(), flush = true)
+                // A quarter of a second at a time, so that the person gone after all is noticed at once.
+                repeat(4) {
+                    delay(250)
+                    if (fromFrame && autoStart.leftFrame(framing, now())) return@count giveUpCountdown()
+                }
+            }
+            begin(by)
+        }
+    }
+
+    /**
+     * The exercise begins for real. Until now nothing was started or recorded, so a countdown
+     * that was given up leaves no trace.
+     */
+    private fun begin(by: By) {
+        originElapsedMs = now()
         originWallMs = System.currentTimeMillis()
         graph.session.begin()
         startRecording()
-        journal?.let { recorder?.report(listOf(it.event(originElapsedMs, "stage", "countdown"))) }
-
-        runners = count {
-            for (n in 3 downTo 1) {
-                _ui.update { it.copy(stage = Stage.COUNTDOWN, countdown = n) }
-                voice.speak(n.toString(), flush = true)
-                delay(1_000)
-            }
-            val auto = detecting != null
-            // Nothing is announced until the exercise has been named.
-            if (!auto && engine?.exercise?.mode == CountingMode.REPS) voice.speak("Старт", flush = true)
-            _ui.update { it.copy(stage = if (auto) Stage.DETECTING else Stage.RUNNING, snapshot = engine?.snapshot()) }
-            logEvent("stage", if (auto) "detecting" else "running")
-            if (!auto) logExercise()
-
-            launch { graph.poseStream.frames.collect { frame -> onPoseFrame(frame) } }
-            launch {
-                while (isActive) {
-                    tick()
-                    delay(250)
-                }
-            }
+        journal?.let {
+            recorder?.report(listOf(it.event(originElapsedMs, "start", if (by == By.FRAME) "frame" else "button")))
         }
+
+        val auto = detecting != null
+        // Nothing is announced until the exercise has been named.
+        if (!auto && engine?.exercise?.mode == CountingMode.REPS) voice.speak("Старт", flush = true)
+        _ui.update { it.copy(stage = if (auto) Stage.DETECTING else Stage.RUNNING, snapshot = engine?.snapshot()) }
+        logEvent("stage", if (auto) "detecting" else "running")
+        if (!auto) logExercise()
+        // Time mode: the first round follows at once; the countdown just heard was its own.
+        val timed = engine?.takeIf { !auto && it.exercise.mode == CountingMode.TIME }
+        if (timed != null) handle(timed.startRounds(now(), countdown = false))
+    }
+
+    /** Nobody in the frame after all: back to waiting, as if nothing had started. */
+    private fun giveUpCountdown() {
+        voice.stop()
+        _ui.update { it.copy(stage = Stage.PREP, countdown = 3) }
     }
 
     private fun now() = SystemClock.elapsedRealtime()
@@ -267,7 +318,37 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     /** Runs [block] on the counting thread, the only one allowed to touch the engine and its state. */
     private fun count(block: suspend CoroutineScope.() -> Unit) = viewModelScope.launch(counting, block = block)
 
+    /**
+     * Frames and clock from the moment the exercise is prepared until it is over; what is done
+     * with them depends on the stage.
+     */
+    private fun startPump() {
+        runners = count {
+            // An exercise that followed the last one by itself is announced: nobody is at the phone
+            // to read its name, and the countdown waits for the announcement to be heard.
+            if (graph.session.takeSpokenNext()) {
+                val lead = if (graph.session.hasNext) "Следующее упражнение: " else "Последнее упражнение: "
+                selection?.let { voice.speak("$lead${it.exercise.name}, ${Ru.kilograms(it.weightKg)}", flush = true) }
+                startNotBeforeMs = now() + ANNOUNCEMENT_MS
+            }
+            launch { graph.poseStream.frames.collect { frame -> onPoseFrame(frame) } }
+            while (isActive) {
+                tick()
+                delay(250)
+            }
+        }
+    }
+
+    /** True while the exercise waits for the person and during the countdown that follows. */
+    private val notStarted: Boolean
+        get() = _ui.value.stage.let { it == Stage.PREP || it == Stage.COUNTDOWN }
+
     private fun onPoseFrame(frame: PoseFrame) {
+        if (notStarted) {
+            // Before the exercise runs the frames only tell whether the person is in the frame.
+            watch(frame)
+            return
+        }
         recorder?.skeleton(frame)
         val signals = if (frame.isEmpty) null else SignalComputer.compute(frame)
         if (signals == null) {
@@ -286,14 +367,35 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         logFrame(frame, signals)
     }
 
+    private fun watch(frame: PoseFrame) {
+        val atMs = now()
+        framingSeenAtMs = atMs
+        if (!frame.isEmpty) lastPersonAtMs = atMs
+        setFraming(FramingCheck.evaluate(frame))
+    }
+
+    private fun setFraming(value: Framing) {
+        if (framing == value) return
+        framing = value
+        _ui.update { it.copy(framing = value) }
+    }
+
     private fun setPersonVisible(visible: Boolean) {
         if (_ui.value.personVisible != visible) _ui.update { it.copy(personVisible = visible) }
     }
 
     private fun tick() {
-        detecting?.onTick(now())
+        val nowMs = now()
+        if (notStarted) {
+            // No frame for a while means no camera: nobody is in the frame either.
+            if (nowMs - framingSeenAtMs > STALE_FRAME_MS) setFraming(Framing.NO_PERSON)
+            val stood = autoStart.stoodInFrame(framing, nowMs)
+            if (_ui.value.stage == Stage.PREP && stood && nowMs >= startNotBeforeMs) startCountdown(By.FRAME)
+            return
+        }
+        detecting?.onTick(nowMs)
         val sessionEngine = engine ?: return
-        handle(sessionEngine.onTick(now()))
+        handle(sessionEngine.onTick(nowMs))
         updateDebug(sessionEngine)
     }
 
@@ -330,7 +432,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
             weightKg = _ui.value.weightKg,
             workSeconds = exercise.workSeconds,
             restSeconds = exercise.restSeconds,
-            rounds = PickViewModel.DEFAULT_ROUNDS,
+            rounds = DEFAULT_ROUNDS,
         )
         graph.session.choose(selected)
         selection = selected
@@ -363,7 +465,12 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
             val reps = sessionEngine.totalReps
             if (reps > 0) voice.speak("Повторений: $reps${sideSuffix(sessionEngine.snapshot().side)}")
         } else {
-            voice.speak("Нажмите старт, когда будете готовы")
+            // The rounds begin once the name has been heard; the countdown of the first round gives time to get set.
+            count {
+                delay(ROUND_START_MS)
+                logEvent("action", "start_rounds")
+                handle(sessionEngine.startRounds(now()))
+            }
         }
     }
 
@@ -391,7 +498,21 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                 }
 
                 SessionEvent.RestFinished -> logEvent("rest_finished")
-                SessionEvent.AllRoundsDone -> logEvent("all_rounds_done")
+
+                SessionEvent.ExerciseOver -> {
+                    // No new set came after the rest: on to what follows, without a touch.
+                    logEvent("over")
+                    over()
+                    return
+                }
+
+                SessionEvent.AllRoundsDone -> {
+                    logEvent("all_rounds_done")
+                    if (settings?.autoAdvance == true) {
+                        over()
+                        return
+                    }
+                }
 
                 SessionEvent.RepRefused -> {
                     val signals = engine?.lastSignals
@@ -515,14 +636,6 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun toElapsed(wallMs: Long) = wallMs - originWallMs + originElapsedMs
 
-    /** Time mode: starts the countdown of the first round. */
-    fun startRounds() {
-        count {
-            logEvent("action", "start_rounds")
-            engine?.let { handle(it.startRounds(now())) }
-        }
-    }
-
     /** Time mode: ends the rest and starts the countdown of the next round. */
     fun skipRest() {
         count {
@@ -550,27 +663,43 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         logEvent("action", "rate set=${setIndex + 1} rating=${rating?.name ?: "-"}")
     }
 
+    /** Rates every set of the exercise that has no rating yet; a set rated on its own keeps it. */
+    fun rateAll(rating: SetRating) {
+        _ui.value.sets.forEachIndexed { index, set -> if (set.rating == null) rate(index, rating) }
+    }
+
     /** The person's own account of the exercise, kept with the debug record. */
     fun setDebugNote(text: String) {
         _ui.update { it.copy(debugNote = text.take(MAX_DEBUG_NOTE)) }
     }
 
-    fun finishExercise() {
-        count {
-            val sessionEngine = engine ?: return@count
-            if (_ui.value.stage != Stage.RUNNING) return@count
-            runners?.cancel()
-            handle(sessionEngine.finish(now()))
-            logEvent("action", "finish")
-            _ui.value.sets.forEachIndexed { index, set ->
-                logEvent("result", "set=${index + 1} side=${set.side?.name ?: "-"} reps=${set.reps} rating=${set.rating?.name ?: "-"}")
-            }
-            // The record stays open for the ratings and the note on the results; it ends with the screen.
-            if (graph.poseStream.frameSink === recorder) graph.poseStream.frameSink = null
-            recorder?.flush()
-            voice.stop()
-            _ui.update { it.copy(stage = Stage.FINISH, debug = null) }
+    fun finishExercise() = count { finish(byUser = true) }
+
+    /**
+     * Ends the exercise. Runs on the counting thread: from the button, or from [over] when the
+     * engine ended it by itself.
+     */
+    private fun finish(byUser: Boolean) {
+        val sessionEngine = engine ?: return
+        if (_ui.value.stage != Stage.RUNNING) return
+        runners?.cancel()
+        handle(sessionEngine.finish(now()))
+        logEvent("action", if (byUser) "finish" else "over")
+        _ui.value.sets.forEachIndexed { index, set ->
+            logEvent("result", "set=${index + 1} side=${set.side?.name ?: "-"} reps=${set.reps} rating=${set.rating?.name ?: "-"}")
         }
+        // The record stays open for the ratings and the note on the results; it ends with the screen.
+        if (graph.poseStream.frameSink === recorder) graph.poseStream.frameSink = null
+        recorder?.flush()
+        voice.stop()
+        _ui.update { it.copy(stage = Stage.FINISH, debug = null) }
+    }
+
+    /** The exercise ended by itself: the screen goes on without a touch. */
+    private fun over() {
+        if (_ui.value.stage != Stage.RUNNING) return
+        finish(byUser = false)
+        _ui.update { it.copy(autoOver = true) }
     }
 
     /** Adds the exercise to the workout in progress. Returns false when nothing was done. */
@@ -579,7 +708,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val selected = selection ?: return false
         val sets = _ui.value.sets
         if (sets.isEmpty()) return false
-        graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets))
+        graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets, selected.targetReps))
         return true
     }
 
@@ -632,6 +761,19 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private companion object {
         /** Silence from the camera before the screen says the person is gone. */
         const val PERSON_LOST_MS = 2_000L
+
+        /** No frame for this long before the exercise starts: nobody is in the frame either. */
+        const val STALE_FRAME_MS = 1_500L
+
+        /** An exercise recognised from the movement in time mode: the first round begins this long after its name. */
+        const val ROUND_START_MS = 2_000L
+
+        /** With no new set this long after a rest, the exercise ends by itself. */
+        const val AUTO_FINISH_MS = 60_000L
+
+        /** An exercise announced by voice is named before its countdown may start. */
+        const val ANNOUNCEMENT_MS = 4_000L
+
         const val MAX_DEBUG_NOTE = 500
     }
 }

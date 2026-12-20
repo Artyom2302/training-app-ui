@@ -27,7 +27,17 @@ data class RepSetConfig(
     /** Optional repetitions per set; reaching it is announced but does not close the set. */
     val targetReps: Int? = null,
     val unilateral: Boolean = false,
-)
+    /**
+     * With a set behind it, the exercise ends by itself once its rest is over and this long has
+     * passed without a new set; null keeps it running until it is stopped.
+     */
+    val finishAfterRestMs: Long? = null,
+) {
+    companion object {
+        /** How long before that end the person is told, so that a set can still come. */
+        const val ENDING_WARNING_MS = 15_000L
+    }
+}
 
 enum class RepPhase { WAITING, ACTIVE, RESTING, FINISHED }
 
@@ -51,6 +61,12 @@ sealed interface SetEvent {
     data class RestProgress(val remainingMs: Long) : SetEvent
 
     data object RestFinished : SetEvent
+
+    /** No new set came after the rest and the exercise is about to end by itself; a repetition still keeps it going. */
+    data object Ending : SetEvent
+
+    /** The exercise ended by itself: no new set came for long enough after the rest. */
+    data object Ended : SetEvent
 }
 
 /**
@@ -63,6 +79,9 @@ sealed interface SetEvent {
  * repetition. When the rule keeps the bell at the chest, a cycle without it is refused. A set of
  * one repetition that cut a rest short is forgotten when the silence closes it, and the rest runs
  * on to where it was going.
+ *
+ * With [RepSetConfig.finishAfterRestMs] set, the exercise ends by itself when no new set comes
+ * for that long after a rest; the person is warned [RepSetConfig.ENDING_WARNING_MS] before.
  */
 class RepSetTracker(
     rule: RepRule,
@@ -89,6 +108,10 @@ class RepSetTracker(
     private var restDoneAnnounced = false
     private var lastAnnouncedRestSec = -1
     private var lastTickMs = 0L
+
+    /** When the wait for a new set began: the end of the last rest, or a stray set forgotten after it. */
+    private var idleSinceMs = 0L
+    private var endingAnnounced = false
 
     var phase = RepPhase.WAITING
         private set
@@ -123,6 +146,17 @@ class RepSetTracker(
         get() {
             val set = current ?: return 0L
             return (config.pauseMs - (lastTickMs - set.lastRepAtMs)).coerceAtLeast(0L)
+        }
+
+    /** Time left before the exercise ends by itself for want of a new set; 0 when it is not about to. */
+    val finishRemainingMs: Long
+        get() {
+            val finishAfterMs = config.finishAfterRestMs ?: return 0L
+            return if (phase == RepPhase.RESTING && idleSinceMs > 0L) {
+                (finishAfterMs - (lastTickMs - idleSinceMs)).coerceAtLeast(0L)
+            } else {
+                0L
+            }
         }
 
     private fun finished(set: Active, endedAtMs: Long) = FinishedSet(
@@ -161,6 +195,7 @@ class RepSetTracker(
             )
             current = set
             restDoneAnnounced = false
+            endingAnnounced = false
             phase = RepPhase.ACTIVE
             events += SetEvent.SetOpened(set.number, set.side)
         }
@@ -191,6 +226,8 @@ class RepSetTracker(
                 // rest runs on to where it was going, as if the repetition had not happened.
                 restEndMs = resumeRest
                 phase = RepPhase.RESTING
+                // The person moved a moment ago: the wait for a set starts here, not at the end of the rest.
+                idleSinceMs = nowMs
                 events += SetEvent.StrayRep(set.number)
                 return events
             }
@@ -217,6 +254,24 @@ class RepSetTracker(
             if (remaining == 0L && !restDoneAnnounced) {
                 restDoneAnnounced = true
                 events += SetEvent.RestFinished
+            }
+
+            // Nobody came back to the bell after the rest: in time the exercise is over by itself.
+            val finishAfterMs = config.finishAfterRestMs
+            if (finishAfterMs != null) {
+                // The wait counts from the end of the rest, or from a stray set forgotten after it.
+                if (remaining == 0L && idleSinceMs < restEndMs) idleSinceMs = restEndMs
+                val idleMs = nowMs - idleSinceMs
+                if (idleSinceMs > 0L) {
+                    if (!endingAnnounced && idleMs >= finishAfterMs - RepSetConfig.ENDING_WARNING_MS) {
+                        endingAnnounced = true
+                        events += SetEvent.Ending
+                    }
+                    if (idleMs >= finishAfterMs) {
+                        phase = RepPhase.FINISHED
+                        events += SetEvent.Ended
+                    }
+                }
             }
         }
         return events

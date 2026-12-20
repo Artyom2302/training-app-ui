@@ -105,9 +105,12 @@ class TimedRoundTracker(
 
     private fun previousOf(side: BodySide) = if (side == BodySide.LEFT) BodySide.RIGHT else BodySide.LEFT
 
-    /** Starts the countdown of the first round. */
-    fun start(nowMs: Long): List<TimedEvent> =
-        if (phase == TimedPhase.READY) beginCountdown(nowMs) else emptyList()
+    /**
+     * Starts the first round. Without [countdown] the work begins at once: for an exercise whose
+     * own countdown has just run.
+     */
+    fun start(nowMs: Long, countdown: Boolean = true): List<TimedEvent> =
+        if (phase == TimedPhase.READY) beginCountdown(nowMs, if (countdown) config.countdownMs else 0L) else emptyList()
 
     /** Swaps the side of the rounds that have not started yet. */
     fun toggleNextSide() {
@@ -118,9 +121,9 @@ class TimedRoundTracker(
     fun skipRest(nowMs: Long): List<TimedEvent> =
         if (phase == TimedPhase.REST) beginCountdown(nowMs) else emptyList()
 
-    private fun beginCountdown(nowMs: Long): List<TimedEvent> {
+    private fun beginCountdown(nowMs: Long, countdownMs: Long = config.countdownMs): List<TimedEvent> {
         phase = TimedPhase.COUNTDOWN
-        countEndMs = nowMs + config.countdownMs
+        countEndMs = nowMs + countdownMs
         lastCountdownSec = -1
         return onTick(nowMs)
     }

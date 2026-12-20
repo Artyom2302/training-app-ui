@@ -155,7 +155,10 @@ fun CameraPosePreview(
             imageAnalysis.clearAnalyzer()
             analysisExecutor.shutdown()
             source.stop()
-            provider?.unbindAll()
+            // Only what this screen bound. While it fades out, the screen that replaces it, as the
+            // next exercise of a set does, has usually bound the camera already; unbinding everything
+            // here left that screen with a black preview and no frames.
+            provider?.unbind(preview, imageAnalysis)
         }
     }
 

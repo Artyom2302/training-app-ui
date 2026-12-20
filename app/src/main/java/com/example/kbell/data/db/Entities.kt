@@ -104,6 +104,8 @@ data class SetEntryEntity(
     /** Name copied from the exercise, so history survives renames. */
     val exerciseName: String,
     val weightKg: Int,
+    /** The target that was set for the exercise; null when there was none. */
+    val targetReps: Int?,
     val setNumber: Int,
     val side: String?,
     val kind: String,

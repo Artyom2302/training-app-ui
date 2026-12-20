@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.kbell.core.counting.RepSetConfig
 import com.example.kbell.core.counting.SessionPhase
 import com.example.kbell.core.counting.SessionSnapshot
 import com.example.kbell.core.model.BodySide
@@ -52,17 +54,13 @@ import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
-import com.example.kbell.core.pose.Framing
 import com.example.kbell.data.AppSettings
-import com.example.kbell.device.PoseStream
 import com.example.kbell.ui.Caption
 import com.example.kbell.ui.appGraph
 import com.example.kbell.ui.camera.CameraPanelScreen
 import com.example.kbell.ui.camera.FramingCard
 import com.example.kbell.ui.camera.PanelCard
 import com.example.kbell.ui.camera.PlacementGuide
-import com.example.kbell.ui.camera.StartButton
-import com.example.kbell.ui.camera.rememberFraming
 import com.example.kbell.workout.RecordedSet
 import kotlinx.coroutines.launch
 
@@ -88,7 +86,7 @@ fun WorkoutScreen(
         onDispose { view.keepScreenOn = previous }
     }
 
-    val framing by rememberFraming(graph.poseStream)
+    val framing = state.framing
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val snapshot = state.snapshot
     val runningButtons: @Composable (SessionSnapshot) -> Unit = { current ->
@@ -96,9 +94,7 @@ fun WorkoutScreen(
             state = state,
             snapshot = current,
             onFinish = vm::finishExercise,
-            onStartRounds = vm::startRounds,
             onSkipRest = vm::skipRest,
-            onToggleSide = vm::toggleNextSide,
         )
     }
 
@@ -107,18 +103,39 @@ fun WorkoutScreen(
         onAnotherExercise()
     }
 
-    /** The exercise is over and the next one of the chosen set starts. */
-    fun nextExercise() {
+    /**
+     * The exercise is over and the next one of the chosen set starts. With [aloud] it follows by
+     * itself: the workout screen then speaks its name, as nobody is at the phone to read it.
+     */
+    fun nextExercise(aloud: Boolean = false) {
         vm.commitToWorkout()
-        graph.session.advance()
+        graph.session.advance(spoken = aloud)
         onNextExercise()
     }
 
-    fun finishWorkout() {
+    /** [byItself]: the last exercise of the set ended without a touch, so the end of the workout is told. */
+    fun finishWorkout(byItself: Boolean = false) {
         scope.launch {
             vm.commitToWorkout()
             val workoutId = graph.saveCurrentWorkout()
-            if (workoutId != null) onWorkoutSaved(workoutId) else onDiscard()
+            if (workoutId == null) {
+                onDiscard()
+            } else {
+                if (byItself) graph.voice.speak("Тренировка завершена", flush = true)
+                onWorkoutSaved(workoutId)
+            }
+        }
+    }
+
+    // An exercise that ended by itself takes the workout on without a touch: to the next exercise
+    // of the set or, after the last one, to the workout as saved.
+    LaunchedEffect(state.autoOver) {
+        if (state.autoOver) {
+            if (state.next != null) {
+                nextExercise(aloud = true)
+            } else if (state.inSet) {
+                finishWorkout(byItself = true)
+            }
         }
     }
 
@@ -137,14 +154,27 @@ fun WorkoutScreen(
             showSkeleton = settings.showSkeleton,
             panel = {
                 when (state.stage) {
-                    WorkoutViewModel.Stage.PREP -> FramingCard(framing = framing, error = state.error) {
+                    WorkoutViewModel.Stage.PREP -> FramingCard(
+                        framing = framing,
+                        error = state.error,
+                        readyTitle = "Всё в кадре — начинаем",
+                    ) {
                         Text(
                             listOfNotNull(state.setProgress, state.exerciseName, "${state.weightKg} кг").joinToString(" · "),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(state.description, style = MaterialTheme.typography.bodySmall)
+                        // The rounds of a one-arm exercise take turns: this is the last moment to choose where to begin.
+                        if (state.unilateral && state.mode == CountingMode.TIME) {
+                            state.nextSide?.let { side ->
+                                OutlinedButton(onClick = vm::toggleNextSide, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Первая сторона: ${side.label}")
+                                }
+                            }
+                        }
                         Text(
-                            "После нажатия будет отсчёт три секунды",
+                            "Начнётся само, как только вы встанете в кадр целиком: отсчёт три секунды — " +
+                                (if (state.mode == CountingMode.TIME) "и первый круг." else "и счёт."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -166,8 +196,11 @@ fun WorkoutScreen(
             },
             action = {
                 when (state.stage) {
+                    // For a frame the check never accepts, for example when the bell hides a hand.
                     WorkoutViewModel.Stage.PREP ->
-                        StartButton(framing = framing, label = "Начать", onStart = vm::startCountdown)
+                        OutlinedButton(onClick = vm::startCountdown, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            Text("Начать вручную")
+                        }
 
                     WorkoutViewModel.Stage.RUNNING ->
                         if (landscape && snapshot != null) runningButtons(snapshot) else Unit
@@ -203,6 +236,7 @@ fun WorkoutScreen(
                 state = state,
                 next = state.next,
                 onRate = vm::rate,
+                onRateAll = vm::rateAll,
                 onNote = vm::setDebugNote,
                 onNext = ::nextExercise,
                 onSkipNext = vm::skipNext,
@@ -368,6 +402,7 @@ private fun BoxScope.RunningOverlay(
         )
         Caption(subText(state, snapshot), align = TextAlign.Center)
         pauseWarning(snapshot)?.let { Caption(it, align = TextAlign.Center) }
+        endingWarning(snapshot)?.let { Caption(it, align = TextAlign.Center) }
 
         if (asksRating(state, snapshot)) {
             Spacer(Modifier.height(8.dp))
@@ -426,6 +461,9 @@ private fun RunningPanel(
     pauseWarning(snapshot)?.let {
         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
+    endingWarning(snapshot)?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    }
 
     if (asksRating(state, snapshot)) {
         Text("Как было?", style = MaterialTheme.typography.titleSmall)
@@ -449,29 +487,14 @@ private fun RunningButtons(
     state: WorkoutViewModel.UiState,
     snapshot: SessionSnapshot,
     onFinish: () -> Unit,
-    onStartRounds: () -> Unit,
     onSkipRest: () -> Unit,
-    onToggleSide: () -> Unit,
 ) {
     val timed = state.mode == CountingMode.TIME
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        when {
-            timed && snapshot.phase == SessionPhase.READY -> {
-                if (state.unilateral) {
-                    OutlinedButton(onClick = onToggleSide, modifier = Modifier.fillMaxWidth()) {
-                        Text("Начать с другой стороны")
-                    }
-                }
-                Button(onClick = onStartRounds, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                    Text("Старт")
-                }
-            }
-
-            timed && snapshot.phase == SessionPhase.RESTING -> {
-                OutlinedButton(onClick = onSkipRest, modifier = Modifier.fillMaxWidth()) {
-                    Text("Пропустить отдых")
-                }
+        if (timed && snapshot.phase == SessionPhase.RESTING) {
+            OutlinedButton(onClick = onSkipRest, modifier = Modifier.fillMaxWidth()) {
+                Text("Пропустить отдых")
             }
         }
 
@@ -497,6 +520,13 @@ private fun pauseWarning(snapshot: SessionSnapshot): String? {
     val left = snapshot.pauseRemainingMs
     if (snapshot.phase != SessionPhase.ACTIVE || left <= 0L || left > PAUSE_WARNING_MS) return null
     return "До конца подхода ${Ru.seconds(secondsLeft(left))}"
+}
+
+/** The exercise is about to end by itself for want of a new set: the last chance to start one. */
+private fun endingWarning(snapshot: SessionSnapshot): String? {
+    val left = snapshot.finishRemainingMs
+    if (left <= 0L || left > RepSetConfig.ENDING_WARNING_MS) return null
+    return "До конца упражнения ${Ru.seconds(secondsLeft(left))} — начните подход, чтобы продолжить"
 }
 
 private fun sideLabel(side: BodySide?): String = side?.let { " · ${it.label} сторона" } ?: ""
@@ -525,7 +555,7 @@ private fun subText(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot):
                 "Подход ${snapshot.setNumber} завершён: ${Ru.reps(snapshot.repsInSet)}${sideLabel(snapshot.side)}. Отдых"
             }
 
-        SessionPhase.READY -> "Нажмите «Старт», когда будете готовы${sideLabel(state.nextSide)}"
+        SessionPhase.READY -> "Приготовьтесь"
 
         SessionPhase.COUNTDOWN -> "Приготовьтесь · круг ${snapshot.round}${sideLabel(snapshot.side)}"
 
@@ -551,6 +581,7 @@ private fun FinishSheet(
     /** The exercise of the chosen set that starts next; null when this was the last one or there was no set. */
     next: WorkoutViewModel.NextExercise?,
     onRate: (Int, SetRating?) -> Unit,
+    onRateAll: (SetRating) -> Unit,
     onNote: (String) -> Unit,
     onNext: () -> Unit,
     onSkipNext: () -> Unit,
@@ -584,6 +615,18 @@ private fun FinishSheet(
                 )
                 if (state.sets.isEmpty()) {
                     Text("Повторений не засчитано.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    // One touch for the whole exercise; a set that deserves its own rating is corrected below.
+                    Text("Как было?", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetRating.entries.forEach { rating ->
+                            FilterChip(
+                                selected = state.sets.all { it.rating == rating },
+                                onClick = { onRateAll(rating) },
+                                label = { Text(rating.label) },
+                            )
+                        }
+                    }
                 }
                 state.sets.forEachIndexed { index, set ->
                     FinishSetLine(set, onRate = { rating -> onRate(index, rating) })

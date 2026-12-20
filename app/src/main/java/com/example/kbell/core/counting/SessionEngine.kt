@@ -25,6 +25,8 @@ data class SessionSnapshot(
     val countdownSecondsLeft: Int = 0,
     /** Time left before a silence closes the set in progress; 0 when the set is not about to close. */
     val pauseRemainingMs: Long = 0,
+    /** Time left before the exercise ends by itself for want of a new set; 0 when it is not about to. */
+    val finishRemainingMs: Long = 0,
 )
 
 sealed interface SessionEvent {
@@ -44,6 +46,9 @@ sealed interface SessionEvent {
     data object RestFinished : SessionEvent
 
     data object AllRoundsDone : SessionEvent
+
+    /** The exercise ended by itself: no new set came for long enough after a rest. */
+    data object ExerciseOver : SessionEvent
 }
 
 data class SessionConfig(
@@ -54,6 +59,8 @@ data class SessionConfig(
     val timedRestMs: Long = 20_000,
     /** Rounds for time-mode exercises; 0 means unlimited. */
     val rounds: Int = 0,
+    /** See [RepSetConfig.finishAfterRestMs]; null keeps the exercise running until it is stopped. */
+    val finishAfterRestMs: Long? = null,
 )
 
 /**
@@ -73,7 +80,7 @@ class SessionEngine(
 
     private val repTracker: RepSetTracker? =
         if (exercise.mode == CountingMode.REPS && rule != null) {
-            RepSetTracker(rule, RepSetConfig(config.pauseMs, config.restMs, config.targetReps, unilateral))
+            RepSetTracker(rule, RepSetConfig(config.pauseMs, config.restMs, config.targetReps, unilateral, config.finishAfterRestMs))
         } else null
 
     private val timedTracker: TimedRoundTracker? =
@@ -121,10 +128,10 @@ class SessionEngine(
         return events.withState()
     }
 
-    /** Time mode: starts the countdown of the first round. */
-    fun startRounds(nowMs: Long): List<SessionEvent> {
+    /** Time mode: starts the first round, with a countdown of its own unless [countdown] is false. */
+    fun startRounds(nowMs: Long, countdown: Boolean = true): List<SessionEvent> {
         val events = mutableListOf<SessionEvent>()
-        timedTracker?.start(nowMs)?.forEach { events += translate(it) }
+        timedTracker?.start(nowMs, countdown)?.forEach { events += translate(it) }
         return events.withState()
     }
 
@@ -186,6 +193,7 @@ class SessionEngine(
                 roundsTotal = 0,
                 lastClosedSet = r.sets.lastOrNull(),
                 pauseRemainingMs = r.pauseRemainingMs,
+                finishRemainingMs = r.finishRemainingMs,
             )
         } else {
             checkNotNull(t)
@@ -238,6 +246,10 @@ class SessionEngine(
             SessionEvent.Speech("Не считаю. Отдых продолжается"),
             SessionEvent.StrayRep(e.setNumber),
         )
+
+        SetEvent.Ending -> listOf(SessionEvent.Speech("Заканчиваю упражнение", flush = true))
+
+        SetEvent.Ended -> listOf(SessionEvent.ExerciseOver)
 
         is SetEvent.RestStarted -> listOf(
             SessionEvent.Speech("Отдых ${Ru.seconds((e.durationMs / 1000).toInt())}"),

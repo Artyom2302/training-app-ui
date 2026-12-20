@@ -39,7 +39,7 @@ class OpenAiCompatibleProvider(
     /** False for models without vision: they only get the description of the movement. */
     private val acceptsImages: Boolean = true,
     private val client: OkHttpClient = defaultClient(),
-) : AnalysisProvider {
+) : AnalysisProvider, TextModel {
 
     /** The text sent to the model by the last call, without its images, and the text that came back. */
     var lastExchange: Pair<String, String>? = null
@@ -55,6 +55,19 @@ class OpenAiCompatibleProvider(
         )
         return ClipAnalysisParser.parse(complete(body))
     }
+
+    /** A question in text, answered in text. */
+    override suspend fun ask(system: String, user: String): String = complete(
+        chatRequestBody(
+            model = model,
+            system = system,
+            user = user,
+            images = emptyList(),
+            // A set of exercises with a note to each is longer than a description of one exercise.
+            maxTokens = 2000,
+            thinkingOff = isDeepSeek(baseUrl),
+        ),
+    )
 
     /** Sends the smallest possible request, to check the address, the model and the key. */
     suspend fun ping(): String = complete(
@@ -122,6 +135,7 @@ class OpenAiCompatibleProvider(
             images: List<ByteArray>,
             jsonMode: Boolean = true,
             thinkingOff: Boolean = false,
+            maxTokens: Int = 1200,
         ): String = buildJsonObject {
             put("model", model)
             putJsonArray("messages") {
@@ -134,7 +148,7 @@ class OpenAiCompatibleProvider(
                 )
             }
             put("temperature", 0.2)
-            put("max_tokens", 1200)
+            put("max_tokens", maxTokens)
             if (jsonMode) putJsonObject("response_format") { put("type", "json_object") }
             if (thinkingOff) putJsonObject("thinking") { put("type", "disabled") }
         }.toString()
@@ -188,7 +202,7 @@ class OpenAiCompatibleProvider(
                 404 -> "Адрес или модель не найдены."
                 429 -> "Превышен лимит запросов или закончен баланс."
                 in 400..499 -> "Сервер отклонил запрос."
-                else -> "Сервер не ответил."
+                else -> "Сервер ответил ошибкой."
             }
             return if (detail == null) reason else "$reason $detail"
         }

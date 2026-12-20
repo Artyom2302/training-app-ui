@@ -107,4 +107,25 @@ class WorkoutSessionManagerTest {
         assertEquals(0, session.setTotal)
         assertNull(session.selection)
     }
+
+    @Test
+    fun `an exercise that follows by itself is announced once`() {
+        val session = WorkoutSessionManager()
+        session.chooseAll(selection(12), listOf(selection(16)))
+        assertFalse(session.takeSpokenNext())
+
+        assertTrue(session.advance(spoken = true))
+        // Read once: the screen that comes later does not announce it again.
+        assertTrue(session.takeSpokenNext())
+        assertFalse(session.takeSpokenNext())
+
+        session.putBack()
+        session.advance()
+        assertFalse(session.takeSpokenNext())
+
+        session.chooseAll(selection(12), listOf(selection(16)))
+        session.advance(spoken = true)
+        session.putBack()
+        assertFalse(session.takeSpokenNext())
+    }
 }

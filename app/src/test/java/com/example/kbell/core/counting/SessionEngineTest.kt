@@ -196,6 +196,51 @@ class SessionEngineTest {
     }
 
     @Test
+    fun `the first round can begin without a countdown of its own`() {
+        val exercise = BuiltInExercises.byId(BuiltInExercises.GET_UP)!!
+        val engine = SessionEngine(
+            exercise,
+            SessionConfig(pauseMs = 10_000, restMs = 60_000, workMs = 60_000, timedRestMs = 30_000),
+        )
+        val events = engine.startRounds(5_000, countdown = false)
+        assertEquals(listOf("Старт"), events.filterIsInstance<SessionEvent.Speech>().map { it.text })
+        val state = events.lastState()
+        assertEquals(SessionPhase.WORK, state.phase)
+        assertEquals(1, state.round)
+        assertEquals(BodySide.LEFT, state.side)
+    }
+
+    @Test
+    fun `the exercise ends by itself when nobody comes back after the rest`() {
+        val engine = SessionEngine(
+            BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!,
+            SessionConfig(pauseMs = 10_000, restMs = 60_000, finishAfterRestMs = 60_000),
+        )
+        var events = drive(engine, startMs = 0, frames = 2 * FRAMES_PER_CYCLE) { signals(it, swingValue(it)) }
+        assertEquals(2, engine.totalReps)
+
+        // A tick a second until the silence closes the set: that tick starts the rest.
+        var t = 3_000L
+        while (engine.snapshot().phase != SessionPhase.RESTING) {
+            events += engine.onTick(t)
+            t += 1_000
+        }
+        val restEndsAt = t - 1_000 + 60_000
+
+        events += engine.onTick(restEndsAt)
+        assertEquals("Пора", events.filterIsInstance<SessionEvent.Speech>().last().text)
+        assertEquals(60_000, engine.snapshot().finishRemainingMs)
+
+        events += engine.onTick(restEndsAt + 45_000)
+        assertEquals("Заканчиваю упражнение", events.filterIsInstance<SessionEvent.Speech>().last().text)
+        assertTrue(events.filterIsInstance<SessionEvent.ExerciseOver>().isEmpty())
+
+        events += engine.onTick(restEndsAt + 60_000)
+        assertEquals(1, events.filterIsInstance<SessionEvent.ExerciseOver>().size)
+        assertEquals(SessionPhase.DONE, engine.snapshot().phase)
+    }
+
+    @Test
     fun `finish keeps the set in progress and reports done`() {
         val engine = SessionEngine(BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!, config())
         val lastFrameAt = 3 * FRAMES_PER_CYCLE * FRAME_MS - FRAME_MS

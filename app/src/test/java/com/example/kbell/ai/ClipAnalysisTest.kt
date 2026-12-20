@@ -193,6 +193,7 @@ class OpenAiCompatibleProviderTest {
         assertEquals("Неверный ключ API. Authentication Fails", message(401, """{"error":{"message":"Authentication Fails"}}"""))
         assertEquals("Адрес или модель не найдены.", message(404, "not found"))
         assertEquals("Сервер отклонил запрос. bad request", message(400, """{"message":"bad request"}"""))
+        assertEquals("Сервер ответил ошибкой.", message(503, ""))
         assertNull(message(200, answer))
         assertEquals(
             "Нейросеть вернула пустой ответ. Попробуйте ещё раз.",

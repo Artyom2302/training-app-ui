@@ -46,6 +46,10 @@ fun KbellNavigation() {
                 onHistory = { navController.navigate(Routes.HISTORY) },
                 onSettings = { navController.navigate(Routes.SETTINGS) },
                 onTeach = { navController.navigate(Routes.TEACH) },
+                // The set proposed by the model goes straight to its first exercise; "back" from
+                // there leads home.
+                onStartProposed = { navController.navigate(Routes.WORKOUT) },
+                onEditProposed = { navController.navigate(Routes.PICK) },
             )
         }
 

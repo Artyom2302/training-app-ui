@@ -196,9 +196,11 @@ fun PanelCard(content: @Composable ColumnScope.() -> Unit) {
 fun FramingCard(
     framing: Framing,
     error: String?,
+    /** Title once the whole body is in the frame; the default goes with a button that starts. */
+    readyTitle: String = framingTitle(Framing.OK),
     content: @Composable ColumnScope.() -> Unit,
 ) = PanelCard {
-    Text(framingTitle(framing), style = MaterialTheme.typography.titleMedium)
+    Text(if (framing == Framing.OK) readyTitle else framingTitle(framing), style = MaterialTheme.typography.titleMedium)
     Text(framingHint(framing), style = MaterialTheme.typography.bodyMedium)
     if (error != null) {
         Text(error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)

@@ -14,8 +14,13 @@ class RepSetTrackerTest {
     private val FRAME_MS = 33L
     private val CYCLE_MS = 1500L
 
-    private fun config(pauseMs: Long = 10_000, restMs: Long = 60_000, target: Int? = null, unilateral: Boolean = false) =
-        RepSetConfig(pauseMs = pauseMs, restMs = restMs, targetReps = target, unilateral = unilateral)
+    private fun config(
+        pauseMs: Long = 10_000,
+        restMs: Long = 60_000,
+        target: Int? = null,
+        unilateral: Boolean = false,
+        finishAfterMs: Long? = null,
+    ) = RepSetConfig(pauseMs = pauseMs, restMs = restMs, targetReps = target, unilateral = unilateral, finishAfterRestMs = finishAfterMs)
 
     /** Wrist height of a swing that starts and ends at the top of the arc. */
     private fun swingValue(tMs: Long): Double {
@@ -109,6 +114,90 @@ class RepSetTrackerTest {
         assertEquals(5, tracker.repsInSet)
         assertEquals(8, tracker.totalReps)
         assertEquals(RepPhase.ACTIVE, tracker.phase)
+    }
+
+    @Test
+    fun `the exercise ends by itself when no set follows the rest`() {
+        val tracker = RepSetTracker(swingRule, config(restMs = 20_000, finishAfterMs = 60_000))
+        feedSwings(tracker, cycles = 3)
+        tracker.onTick(tracker.lastRepAtMs!! + 10_000)
+        assertEquals(RepPhase.RESTING, tracker.phase)
+        val restEndsAt = tracker.lastRepAtMs!! + 10_000 + 20_000
+        assertEquals(0, tracker.finishRemainingMs)
+
+        var events = tracker.onTick(restEndsAt)
+        assertTrue(events.filterIsInstance<SetEvent.Ending>().isEmpty())
+        assertEquals(60_000, tracker.finishRemainingMs)
+
+        events = tracker.onTick(restEndsAt + 44_999)
+        assertTrue(events.filterIsInstance<SetEvent.Ending>().isEmpty())
+        assertEquals(RepPhase.RESTING, tracker.phase)
+
+        events = tracker.onTick(restEndsAt + 45_000)
+        assertEquals(1, events.filterIsInstance<SetEvent.Ending>().size)
+        assertEquals(15_000, tracker.finishRemainingMs)
+
+        events = tracker.onTick(restEndsAt + 59_999)
+        assertTrue(events.filterIsInstance<SetEvent.Ended>().isEmpty())
+
+        events = tracker.onTick(restEndsAt + 60_000)
+        assertEquals(1, events.filterIsInstance<SetEvent.Ended>().size)
+        assertEquals(RepPhase.FINISHED, tracker.phase)
+        assertEquals(0, tracker.finishRemainingMs)
+
+        // What moves after the end is not a repetition any more.
+        events = feedSwings(tracker, cycles = 1, startMs = restEndsAt + 61_000)
+        assertTrue(events.filterIsInstance<SetEvent.Rep>().isEmpty())
+        assertEquals(3, tracker.totalReps)
+    }
+
+    @Test
+    fun `a set after the warning keeps the exercise going`() {
+        val tracker = RepSetTracker(swingRule, config(finishAfterMs = 60_000))
+        feedSwings(tracker, cycles = 3)
+        tracker.onTick(tracker.lastRepAtMs!! + 10_000)
+        val restEndsAt = tracker.lastRepAtMs!! + 10_000 + 60_000
+        tracker.onTick(restEndsAt)
+        assertEquals(1, tracker.onTick(restEndsAt + 50_000).filterIsInstance<SetEvent.Ending>().size)
+
+        val events = feedSwings(tracker, cycles = 2, startMs = restEndsAt + 55_000)
+        assertEquals(1, events.filterIsInstance<SetEvent.SetOpened>().size)
+        assertEquals(RepPhase.ACTIVE, tracker.phase)
+        assertEquals(0, tracker.finishRemainingMs)
+
+        // The next rest is waited out anew, warning included.
+        val setEndsAt = tracker.lastRepAtMs!! + 10_000
+        tracker.onTick(setEndsAt)
+        assertEquals(RepPhase.RESTING, tracker.phase)
+        assertEquals(0, tracker.onTick(setEndsAt + 60_000 + 40_000).filterIsInstance<SetEvent.Ending>().size)
+        assertEquals(1, tracker.onTick(setEndsAt + 60_000 + 50_000).filterIsInstance<SetEvent.Ending>().size)
+        assertTrue(tracker.onTick(setEndsAt + 60_000 + 59_000).filterIsInstance<SetEvent.Ended>().isEmpty())
+        assertEquals(1, tracker.onTick(setEndsAt + 60_000 + 60_000).filterIsInstance<SetEvent.Ended>().size)
+    }
+
+    @Test
+    fun `a stray repetition near the end of the rest does not shorten the wait for a set`() {
+        val tracker = RepSetTracker(swingRule, config(finishAfterMs = 60_000))
+        feedSwings(tracker, cycles = 3)
+        val setEndsAt = tracker.lastRepAtMs!! + 10_000
+        val restEndsAt = setEndsAt + 60_000
+        tracker.onTick(setEndsAt)
+
+        // One repetition while the rest still runs; after the pause it is forgotten and the rest runs on.
+        val top = restEndsAt - 5_000
+        tracker.onTick(top)
+        tracker.onSample(Sample(0.8, null), top)
+        tracker.onSample(Sample(-0.6, null), top + 750)
+        tracker.onSample(Sample(0.8, null), top + 1_500)
+        val forgottenAt = top + 1_500 + 10_000
+        tracker.onTick(forgottenAt)
+        assertEquals(1, tracker.sets.size)
+        assertEquals(RepPhase.RESTING, tracker.phase)
+
+        // The minute counts from the moment the stray set is forgotten, not from the end of the rest before it.
+        assertEquals(60_000, tracker.finishRemainingMs)
+        assertTrue(tracker.onTick(forgottenAt + 59_000).filterIsInstance<SetEvent.Ended>().isEmpty())
+        assertEquals(1, tracker.onTick(forgottenAt + 60_000).filterIsInstance<SetEvent.Ended>().size)
     }
 
     @Test

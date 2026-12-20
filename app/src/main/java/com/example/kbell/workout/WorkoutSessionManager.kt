@@ -1,22 +1,9 @@
 package com.example.kbell.workout
 
-import com.example.kbell.core.model.Exercise
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-
-/** What the pick screen chose for the exercise about to start. */
-data class ExerciseSelection(
-    val exercise: Exercise,
-    val weightKg: Int,
-    /** Announced when reached; the set still ends by the pause. */
-    val targetReps: Int? = null,
-    val workSeconds: Int = 40,
-    val restSeconds: Int = 20,
-    /** Rounds for time-mode exercises; 0 means unlimited. */
-    val rounds: Int = 0,
-)
 
 /** The workout in progress, shared between screens until it is saved. */
 class WorkoutSessionManager(
@@ -48,6 +35,9 @@ class WorkoutSessionManager(
     var setTotal: Int = 0
         private set
 
+    /** True when the exercise about to start followed the last one by itself. */
+    private var spokenNext = false
+
     val isEmpty: Boolean get() = _groups.value.isEmpty()
 
     val hasNext: Boolean get() = _queue.value.isNotEmpty()
@@ -72,6 +62,7 @@ class WorkoutSessionManager(
         begin()
         this.selection = selection
         autoWeightKg = null
+        spokenNext = false
         dropSet()
     }
 
@@ -80,6 +71,7 @@ class WorkoutSessionManager(
         begin()
         selection = first
         autoWeightKg = null
+        spokenNext = false
         _queue.value = rest
         setTotal = 1 + rest.size
     }
@@ -89,15 +81,21 @@ class WorkoutSessionManager(
         begin()
         selection = null
         autoWeightKg = weightKg
+        spokenNext = false
         dropSet()
     }
 
-    /** Makes the first waiting exercise the current one. Returns false when nothing waits. */
-    fun advance(): Boolean {
+    /**
+     * Makes the first waiting exercise the current one. Returns false when nothing waits. With
+     * [spoken] the exercise follows the last one by itself: nobody is at the phone to read its
+     * name, so the workout screen speaks it.
+     */
+    fun advance(spoken: Boolean = false): Boolean {
         val waiting = _queue.value
         val upcoming = waiting.firstOrNull() ?: return false
         selection = upcoming
         _queue.value = waiting.drop(1)
+        spokenNext = spoken
         return true
     }
 
@@ -114,6 +112,14 @@ class WorkoutSessionManager(
         val current = selection ?: return
         if (setTotal == 0) return
         _queue.update { listOf(current) + it }
+        spokenNext = false
+    }
+
+    /** True once for an exercise that followed the last one by itself, as set by [advance]. */
+    fun takeSpokenNext(): Boolean {
+        val spoken = spokenNext
+        spokenNext = false
+        return spoken
     }
 
     private fun dropSet() {
@@ -126,6 +132,7 @@ class WorkoutSessionManager(
         startedAtMs = 0
         selection = null
         autoWeightKg = null
+        spokenNext = false
         dropSet()
     }
 }

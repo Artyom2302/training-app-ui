@@ -4,6 +4,7 @@ import com.example.kbell.core.model.BuiltInExercises
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
 import com.example.kbell.core.model.SetKind
+import com.example.kbell.core.model.SetRating
 import com.example.kbell.core.model.Sides
 import com.example.kbell.core.recommendations.Advice
 import com.example.kbell.core.recommendations.LoggedSet
@@ -17,7 +18,11 @@ import com.example.kbell.data.db.WorkoutWithSets
 import com.example.kbell.data.db.toEntity
 import com.example.kbell.data.db.toModel
 import com.example.kbell.data.db.toRecordedSet
+import com.example.kbell.workout.DoneExercise
+import com.example.kbell.workout.DoneSet
 import com.example.kbell.workout.ExerciseGroup
+import com.example.kbell.workout.LastUsed
+import com.example.kbell.workout.doneExercises
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -71,6 +76,7 @@ class WorkoutRepository(private val db: AppDatabase) {
                     exerciseId = group.exercise.id,
                     exerciseName = group.exercise.name,
                     weightKg = group.weightKg,
+                    targetReps = group.targetReps,
                     setNumber = set.setNumber,
                     side = set.side?.name,
                     kind = set.kind.name,
@@ -108,6 +114,21 @@ class WorkoutRepository(private val db: AppDatabase) {
         val w = workout(id) ?: return null
         return toLogs(listOf(w)).first()
     }
+
+    /** The kettlebell and the target each exercise was last done with. */
+    suspend fun lastUsed(): Map<Long, LastUsed> =
+        setDao.latestPerExercise().associate { it.exerciseId to LastUsed(it.weightKg, it.targetReps) }
+
+    /** The exercises of the newest workout in the order they were done; null when there is none. */
+    fun observeLastWorkout(): Flow<List<DoneExercise>?> = workoutDao.observeWithSets().map { workouts ->
+        workouts.firstOrNull()?.let { workout ->
+            doneExercises(workout.sets.map { DoneSet(it.exerciseId, it.exerciseName, it.weightKg, it.targetReps) })
+        }
+    }
+
+    /** Rates every set of one exercise in a saved workout. */
+    suspend fun rateExercise(workoutId: Long, exerciseId: Long, rating: SetRating) =
+        setDao.rateExercise(workoutId, exerciseId, rating.name)
 
     private suspend fun toLogs(withSets: List<WorkoutWithSets>): List<WorkoutLog> {
         val exercises: Map<Long, Exercise> = exercises().associateBy { it.id }

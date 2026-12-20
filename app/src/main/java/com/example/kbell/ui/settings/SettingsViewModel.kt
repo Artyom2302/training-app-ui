@@ -47,6 +47,8 @@ class SettingsViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun setRestSeconds(seconds: Int) = update { it.copy(restSeconds = seconds.coerceIn(REST_MIN, REST_MAX)) }
 
+    fun setAutoAdvance(enabled: Boolean) = update { it.copy(autoAdvance = enabled) }
+
     fun setModel(model: PoseLandmarkerSource.Model) = update { it.copy(poseModel = model.name) }
 
     fun setFrontCamera(enabled: Boolean) = update { it.copy(frontCamera = enabled) }

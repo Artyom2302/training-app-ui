@@ -37,4 +37,10 @@ interface AnalysisProvider {
     suspend fun analyse(request: ClipRequest): ClipAnalysis
 }
 
+/** A model service that answers a text question with text. */
+interface TextModel {
+    /** Throws [ProviderException] with a message for the user when there is no answer. */
+    suspend fun ask(system: String, user: String): String
+}
+
 class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause)

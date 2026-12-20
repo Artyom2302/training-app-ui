@@ -96,6 +96,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                 range = SettingsViewModel.REST_MIN..SettingsViewModel.REST_MAX,
                 onChange = vm::setRestSeconds,
             )
+            SwitchRow(
+                title = "Переходы без касания",
+                detail = "Упражнение заканчивается само через минуту после отдыха, следующее начинается по отсчёту " +
+                    "с голосовым объявлением, тренировка сохраняется после последнего упражнения набора.",
+                checked = settings.autoAdvance,
+                onChange = vm::setAutoAdvance,
+            )
 
             Text("Гири", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -155,7 +162,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 title = "Режим отладки",
                 detail = "После каждого упражнения на телефон сохраняется запись для разбора ошибок: точки " +
                     "скелета, значения сигналов и решения счёта, по одному кадру камеры в секунду, а для " +
-                    "показанного упражнения — запрос и ответ нейросети. Хранятся последние шесть записей.",
+                    "показанного упражнения и составленной тренировки — запрос и ответ нейросети. " +
+                    "Хранятся последние шесть записей каждого вида.",
                 checked = settings.debugRecording,
                 onChange = vm::setDebugRecording,
             )

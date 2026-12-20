@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -32,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kbell.core.model.Ru
+import com.example.kbell.core.model.SetRating
 import com.example.kbell.core.recommendations.Advice
 import com.example.kbell.ui.Labelled
 import com.example.kbell.ui.appGraph
@@ -80,7 +84,7 @@ fun SummaryScreen(workoutId: Long, onBack: () -> Unit, onTeach: () -> Unit = {})
                 )
 
                 Text("Упражнения", style = MaterialTheme.typography.titleMedium)
-                state.exercises.forEach { ExerciseBlock(it) }
+                state.exercises.forEach { ExerciseBlock(it, onRate = vm::rate) }
 
                 Text("Нагрузка по мышцам", style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -114,14 +118,27 @@ fun SummaryScreen(workoutId: Long, onBack: () -> Unit, onTeach: () -> Unit = {})
 
 private val contentPadding = PaddingValues(16.dp)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExerciseBlock(row: ExerciseRow) {
+private fun ExerciseBlock(row: ExerciseRow, onRate: (ExerciseRow, SetRating) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${row.name} · ${row.weightKg} кг", style = MaterialTheme.typography.titleSmall)
             Text(row.sets.joinToString(", ") { it.text }, style = MaterialTheme.typography.bodyMedium)
+            // The phone is in hand only now: one touch rates the whole exercise.
+            Text("Как было?", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SetRating.entries.forEach { rating ->
+                    FilterChip(
+                        selected = row.sets.all { it.rating == rating },
+                        onClick = { onRate(row, rating) },
+                        label = { Text(rating.label) },
+                    )
+                }
+            }
+            // Sets rated differently on their own, as on the results of the exercise.
             val rated = row.sets.filter { it.rating != null }
-            if (rated.isNotEmpty()) {
+            if (rated.map { it.rating }.distinct().size > 1) {
                 Text(
                     "Оценки: " + rated.joinToString(", ") { "${it.text} — ${it.rating?.label?.lowercase()}" },
                     style = MaterialTheme.typography.bodySmall,

@@ -39,8 +39,9 @@ class DebugStore(context: Context) {
 
     /**
      * Starts a record named by its time and [kind], with the lines every record begins with. The
-     * records beyond the newest [KEPT_RECORDS] are deleted. [originElapsedMs] is the reading of the
-     * engine clock that the record counts its times from.
+     * records of the same kind beyond the newest [KEPT_RECORDS] are deleted; the kinds count
+     * separately, so a short question to the model never pushes out a recorded exercise.
+     * [originElapsedMs] is the reading of the engine clock that the record counts its times from.
      */
     fun begin(kind: String, wallMs: Long, originElapsedMs: Long): DebugSession {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(wallMs))
@@ -48,7 +49,9 @@ class DebugStore(context: Context) {
         var copy = 2
         while (folder.exists()) folder = File(directory, "${stamp}_${kind}_${copy++}")
 
-        val session = DebugSession(folder, originElapsedMs, records().sortedBy { it.name }.dropLast(KEPT_RECORDS - 1))
+        // The name is <date>_<time>_<kind> or <date>_<time>_<kind>_<copy>.
+        val ofKind = records().filter { it.name.split('_').getOrNull(2) == kind }.sortedBy { it.name }
+        val session = DebugSession(folder, originElapsedMs, ofKind.dropLast(KEPT_RECORDS - 1))
         session.report(
             listOf(
                 SessionReport.header("record", folder.name),

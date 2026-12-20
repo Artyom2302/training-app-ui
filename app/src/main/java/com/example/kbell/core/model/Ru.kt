@@ -17,6 +17,8 @@ object Ru {
 
     fun seconds(n: Int) = plural(n, "секунда", "секунды", "секунд")
 
+    fun kilograms(n: Int) = plural(n, "килограмм", "килограмма", "килограммов")
+
     fun sets(n: Int) = plural(n, "подход", "подхода", "подходов")
 
     fun exercises(n: Int) = plural(n, "упражнение", "упражнения", "упражнений")
