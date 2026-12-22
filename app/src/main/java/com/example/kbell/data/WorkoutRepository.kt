@@ -1,5 +1,6 @@
 package com.example.kbell.data
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.example.kbell.core.model.BuiltInExercises
 import com.example.kbell.core.model.CountingMode
@@ -11,6 +12,7 @@ import com.example.kbell.core.recommendations.Advice
 import com.example.kbell.core.recommendations.LoggedSet
 import com.example.kbell.core.recommendations.WorkoutLog
 import com.example.kbell.data.db.AppDatabase
+import com.example.kbell.data.db.DraftEntity
 import com.example.kbell.data.db.KettlebellEntity
 import com.example.kbell.data.db.PlanItemEntity
 import com.example.kbell.data.db.SetEntryEntity
@@ -23,6 +25,7 @@ import com.example.kbell.workout.DoneExercise
 import com.example.kbell.workout.DoneSet
 import com.example.kbell.workout.ExerciseGroup
 import com.example.kbell.workout.LastUsed
+import com.example.kbell.workout.WorkoutDraft
 import com.example.kbell.workout.doneExercises
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -44,6 +47,7 @@ class WorkoutRepository(private val db: AppDatabase) {
     private val setDao = db.setDao()
     private val kettlebellDao = db.kettlebellDao()
     private val planDao = db.planDao()
+    private val draftDao = db.draftDao()
 
     /**
      * Keeps the built-in catalog and the kettlebell inventory available. Built-in exercises are
@@ -93,8 +97,37 @@ class WorkoutRepository(private val db: AppDatabase) {
 
     // Workouts -----------------------------------------------------------------------------------
 
-    suspend fun saveWorkout(groups: List<ExerciseGroup>, startedAt: Long, endedAt: Long): Long {
-        val workoutId = workoutDao.insert(WorkoutEntity(startedAt = startedAt, endedAt = endedAt))
+    /**
+     * Writes the workout with its sets and drops its draft, all in one transaction: either the
+     * journal has the whole workout or nothing has changed.
+     *
+     * A workout is known by the [sessionId] of the workout in progress it came from. Asked again
+     * for the same one, this returns the entry already written, so finishing twice leaves one
+     * workout in the journal.
+     */
+    suspend fun saveWorkout(
+        groups: List<ExerciseGroup>,
+        startedAt: Long,
+        endedAt: Long,
+        sessionId: String,
+    ): Long {
+        require(sessionId.isNotBlank()) { "a workout is saved with the id of its session" }
+        return try {
+            saveInOneTransaction(groups, startedAt, endedAt, sessionId)
+        } catch (e: SQLiteConstraintException) {
+            // Two saves raced past the index; the one that got there first is the workout.
+            workoutDao.bySession(sessionId)?.id ?: throw e
+        }
+    }
+
+    private suspend fun saveInOneTransaction(
+        groups: List<ExerciseGroup>,
+        startedAt: Long,
+        endedAt: Long,
+        sessionId: String,
+    ): Long = db.withTransaction {
+        workoutDao.bySession(sessionId)?.let { return@withTransaction it.id }
+        val workoutId = workoutDao.insert(WorkoutEntity(startedAt = startedAt, endedAt = endedAt, sessionId = sessionId))
         val entries = groups.flatMap { group ->
             group.sets.map { set ->
                 SetEntryEntity(
@@ -115,7 +148,8 @@ class WorkoutRepository(private val db: AppDatabase) {
             }
         }
         if (entries.isNotEmpty()) setDao.insertAll(entries)
-        return workoutId
+        draftDao.delete(sessionId)
+        workoutId
     }
 
     fun observeHistory(): Flow<List<WorkoutWithSets>> = workoutDao.observeWithSets()
@@ -125,6 +159,40 @@ class WorkoutRepository(private val db: AppDatabase) {
         if (workouts.isEmpty()) return null
         return WorkoutWithSets(workouts.first(), setDao.forWorkouts(listOf(id)))
     }
+
+    /** The newest draft of a workout in progress; null when there is none. */
+    fun observeDraft(): Flow<WorkoutDraft?> = draftDao.observeLatest().map { it?.let(::draftOf) }
+
+    /** Keeps the draft of one workout in progress, alone: a draft of another workout is dropped. */
+    suspend fun writeDraft(draft: WorkoutDraft, now: Long) {
+        draftDao.deleteOthers(draft.sessionId)
+        draftDao.upsert(DraftEntity(draft.sessionId, draft.startedAtMs, WorkoutDraft.encode(draft), now))
+    }
+
+    suspend fun deleteDraft(sessionId: String) = draftDao.delete(sessionId)
+
+    /**
+     * Writes the done part of a draft into the journal, as if the workout had been finished
+     * there, and drops the draft in the same transaction. Returns the id of the workout, or null
+     * when the draft had no set to keep; such a draft is only dropped.
+     */
+    suspend fun saveDraft(sessionId: String, now: Long): Long? {
+        val draft = draftDao.latest()?.let(::draftOf)?.takeIf { it.sessionId == sessionId } ?: return null
+        val wanted = (
+            draft.done.map { it.exerciseId } +
+                listOfNotNull(draft.pending?.exerciseId, draft.current?.exerciseId) +
+                draft.queue.map { it.exerciseId }
+            ).toSet()
+        val library = wanted.associateWith { exerciseDao.byId(it)?.toModel() }
+        val groups = draft.restore(library::get).groups
+        if (groups.isEmpty()) {
+            draftDao.delete(sessionId)
+            return null
+        }
+        return saveWorkout(groups, draft.startedAtMs, now, sessionId)
+    }
+
+    private fun draftOf(entity: DraftEntity): WorkoutDraft? = WorkoutDraft.decode(entity.json)
 
     suspend fun deleteWorkout(id: Long) = workoutDao.delete(id)
 

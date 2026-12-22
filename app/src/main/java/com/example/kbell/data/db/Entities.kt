@@ -77,12 +77,35 @@ private fun String.toMuscles(): List<Muscle> =
 
 private fun List<Muscle>.fromMuscles(): String = joinToString(",") { it.name }
 
-@Entity(tableName = "workouts")
+@Entity(
+    tableName = "workouts",
+    indices = [Index(value = ["sessionId"], unique = true)],
+)
 data class WorkoutEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** Wall-clock time in milliseconds. */
     val startedAt: Long,
     val endedAt: Long,
+    /**
+     * The workout in progress this entry was saved from; null for workouts saved before it
+     * existed. Unique, so the journal holds a workout once however often it is finished.
+     */
+    val sessionId: String? = null,
+)
+
+/**
+ * The workout in progress as it stood after the last closed set. Android may stop the app at any
+ * time; the draft lets the next launch offer to go on.
+ */
+@Entity(tableName = "drafts")
+data class DraftEntity(
+    /** The session of the workout, the same its journal entry carries. */
+    @PrimaryKey val sessionId: String,
+    val startedAt: Long,
+    /** [com.example.kbell.workout.WorkoutDraft] as JSON. */
+    val json: String,
+    /** Wall-clock time in milliseconds. */
+    val updatedAt: Long,
 )
 
 @Entity(

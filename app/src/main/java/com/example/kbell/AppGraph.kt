@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.kbell.data.SettingsRepository
+import com.example.kbell.data.WorkoutJournal
 import com.example.kbell.data.WorkoutRepository
 import com.example.kbell.data.db.AppDatabase
 import com.example.kbell.device.DebugStore
@@ -42,6 +43,9 @@ class AppGraph(context: Context) {
     val debug = DebugStore(appContext)
     val session = WorkoutSessionManager()
 
+    /** Saves the workout in progress exactly once and keeps its draft. */
+    val journal = WorkoutJournal(repository, session)
+
     val viewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer { HomeViewModel(this@AppGraph) }
         initializer { PickViewModel(this@AppGraph) }
@@ -62,14 +66,5 @@ class AppGraph(context: Context) {
                 )
             }
         }
-    }
-
-    /** Saves the workout in progress and clears it. Returns its id, or null if it was empty. */
-    suspend fun saveCurrentWorkout(): Long? {
-        val groups = session.groups.value
-        if (groups.isEmpty()) return null
-        val workoutId = repository.saveWorkout(groups, session.startedAtMs, System.currentTimeMillis())
-        session.reset()
-        return workoutId
     }
 }

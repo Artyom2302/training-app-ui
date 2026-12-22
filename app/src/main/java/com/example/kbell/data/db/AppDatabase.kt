@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SetEntryEntity::class,
         KettlebellEntity::class,
         PlanItemEntity::class,
+        DraftEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,10 +30,12 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun planDao(): PlanDao
 
+    abstract fun draftDao(): DraftDao
+
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "kbell.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(*migrations)
                 .build()
 
         /** Version 2 stores how an exercise looks in body signals, for recognising it by motion. */
@@ -48,5 +51,24 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE sets ADD COLUMN targetReps INTEGER")
             }
         }
+
+        /**
+         * Version 4 knows the workout in progress an entry was saved from, and keeps a draft of
+         * it. Older entries have no workout in progress behind them, and more than one of them
+         * may be empty there: the index lets any number of nulls through.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workouts ADD COLUMN sessionId TEXT")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_sessionId ON workouts (sessionId)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS drafts (sessionId TEXT NOT NULL, startedAt INTEGER NOT NULL, " +
+                        "json TEXT NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(sessionId))",
+                )
+            }
+        }
+
+        /** From every version a phone may still have to the current one. */
+        val migrations: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

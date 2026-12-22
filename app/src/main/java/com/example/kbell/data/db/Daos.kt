@@ -34,6 +34,10 @@ interface WorkoutDao {
     @Query("SELECT * FROM workouts ORDER BY startedAt DESC")
     suspend fun all(): List<WorkoutEntity>
 
+    /** The journal entry written from a workout in progress; null unless it was finished. */
+    @Query("SELECT * FROM workouts WHERE sessionId = :sessionId")
+    suspend fun bySession(sessionId: String): WorkoutEntity?
+
     @Insert
     suspend fun insert(workout: WorkoutEntity): Long
 
@@ -84,5 +88,27 @@ interface PlanDao {
     suspend fun delete(id: Long)
 
     @Query("DELETE FROM plan_items")
+    suspend fun clear()
+}
+
+/** Only one workout is in progress at a time, so only the newest draft matters. */
+@Dao
+interface DraftDao {
+    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
+    fun observeLatest(): Flow<DraftEntity?>
+
+    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latest(): DraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(draft: DraftEntity)
+
+    @Query("DELETE FROM drafts WHERE sessionId = :sessionId")
+    suspend fun delete(sessionId: String)
+
+    @Query("DELETE FROM drafts WHERE sessionId != :sessionId")
+    suspend fun deleteOthers(sessionId: String)
+
+    @Query("DELETE FROM drafts")
     suspend fun clear()
 }

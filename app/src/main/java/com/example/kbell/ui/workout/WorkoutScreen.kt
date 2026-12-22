@@ -36,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,7 +61,6 @@ import com.example.kbell.ui.camera.FramingCard
 import com.example.kbell.ui.camera.PanelCard
 import com.example.kbell.ui.camera.PlacementGuide
 import com.example.kbell.workout.RecordedSet
-import kotlinx.coroutines.launch
 
 @Composable
 fun WorkoutScreen(
@@ -76,7 +74,6 @@ fun WorkoutScreen(
     val vm: WorkoutViewModel = viewModel(factory = graph.viewModelFactory)
     val state by vm.ui.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
-    val scope = rememberCoroutineScope()
     val view = LocalView.current
 
     // The person is away from the phone: the screen must not turn off mid-set.
@@ -115,9 +112,7 @@ fun WorkoutScreen(
 
     /** [byItself]: the last exercise of the set ended without a touch, so the end of the workout is told. */
     fun finishWorkout(byItself: Boolean = false) {
-        scope.launch {
-            vm.commitToWorkout()
-            val workoutId = graph.saveCurrentWorkout()
+        vm.finishWorkout { workoutId ->
             if (workoutId == null) {
                 onDiscard()
             } else {
@@ -668,8 +663,22 @@ private fun FinishSheet(
                     }
                 }
                 if (state.sets.isNotEmpty()) {
-                    OutlinedButton(onClick = onFinishWorkout, modifier = Modifier.fillMaxWidth()) {
-                        Text("Завершить тренировку")
+                    // Disabled while the save runs: a second tap would finish the workout twice.
+                    OutlinedButton(
+                        onClick = onFinishWorkout,
+                        enabled = !state.saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            when {
+                                state.saving -> "Сохраняю…"
+                                state.saveError != null -> "Повторить сохранение"
+                                else -> "Завершить тренировку"
+                            },
+                        )
+                    }
+                    state.saveError?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

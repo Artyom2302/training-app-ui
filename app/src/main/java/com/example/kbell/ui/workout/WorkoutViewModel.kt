@@ -33,6 +33,7 @@ import com.example.kbell.workout.ExerciseGroup
 import com.example.kbell.workout.ExerciseSelection
 import com.example.kbell.workout.RecordedSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -113,6 +114,10 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val debugNote: String = "",
         /** The exercise ended by itself; the screen moves on without a touch. */
         val autoOver: Boolean = false,
+        /** The workout is being written to the journal: the button waits for it. */
+        val saving: Boolean = false,
+        /** Why the workout could not be saved; the results stay on the screen until it can be. */
+        val saveError: String? = null,
     )
 
     private val voice = graph.voice
@@ -155,6 +160,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private var journal: SessionJournal? = null
     private var lastVerdict: String? = null
     private var runners: Job? = null
+
+    /** True once the sets of this exercise were added to the workout, so a repeated call adds nothing. */
+    private var committed = false
 
     /**
      * The counting, the recognition and the clock of the exercise share their state and take turns
@@ -495,6 +503,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                         "n=${set.setNumber} side=${set.side?.name ?: "-"} reps=${set.reps} kind=${set.kind} " +
                             "start=${set.startedAtMs - originElapsedMs} end=${set.endedAtMs - originElapsedMs}",
                     )
+                    // The draft follows every closed set: a stopped process costs the set that was running, no more.
+                    writeDraft()
                 }
 
                 SessionEvent.RestFinished -> logEvent("rest_finished")
@@ -661,6 +671,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         if (rating == null) ratings.remove(key) else ratings[key] = rating
         _ui.update { it.copy(sets = sets.mapIndexed { i, r -> if (i == setIndex) r.copy(rating = rating) else r }) }
         logEvent("action", "rate set=${setIndex + 1} rating=${rating?.name ?: "-"}")
+        writeDraft()
     }
 
     /** Rates every set of the exercise that has no rating yet; a set rated on its own keeps it. */
@@ -702,13 +713,17 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         _ui.update { it.copy(autoOver = true) }
     }
 
-    /** Adds the exercise to the workout in progress. Returns false when nothing was done. */
+    /** Adds the exercise to the workout in progress, once. Returns false when nothing was done. */
     fun commitToWorkout(): Boolean {
         logEvent("action", "leave note=\"${_ui.value.debugNote.trim()}\"")
         val selected = selection ?: return false
         val sets = _ui.value.sets
         if (sets.isEmpty()) return false
-        graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets, selected.targetReps))
+        if (!committed) {
+            graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets, selected.targetReps))
+            committed = true
+            writeDraft()
+        }
         return true
     }
 
@@ -717,6 +732,45 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         logEvent("action", "skip_next")
         graph.session.skipNext()
         _ui.update { it.copy(next = graph.session.next?.toNext()) }
+        writeDraft()
+    }
+
+    /** The draft on disk follows the sets done so far, those of this exercise included. */
+    private fun writeDraft() {
+        val pending = selection?.let { ExerciseGroup(it.exercise, it.weightKg, _ui.value.sets, it.targetReps) }
+        viewModelScope.launch { graph.journal.writeDraft(pending) }
+    }
+
+    /**
+     * Ends the workout: the exercise is committed and the workout is written to the journal.
+     * [onSaved] gets the id of the workout, or null when there was nothing to save. The button
+     * waits while the save runs; when it fails, the results stay on the screen to try again.
+     */
+    fun finishWorkout(onSaved: (Long?) -> Unit) {
+        if (_ui.value.saving) return
+        // Read now: a finish that waits for another one must still be about this workout.
+        val sessionId = graph.session.id
+        commitToWorkout()
+        _ui.update { it.copy(saving = true, saveError = null) }
+        viewModelScope.launch {
+            val outcome = try {
+                Result.success(graph.journal.finish(sessionId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure<Long?>(e)
+            }
+            _ui.update { it.copy(saving = false) }
+            outcome.fold(
+                onSuccess = onSaved,
+                onFailure = { e ->
+                    _ui.update {
+                        it.copy(saveError = "Тренировка не сохранилась (${e.message ?: e.javaClass.simpleName}). " +
+                            "Итоги остались на экране — попробуйте ещё раз.")
+                    }
+                },
+            )
+        }
     }
 
     private fun ExerciseSelection.toNext() = NextExercise(exercise.name, weightKg)

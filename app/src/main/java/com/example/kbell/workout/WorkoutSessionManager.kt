@@ -4,11 +4,28 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.UUID
 
 /** The workout in progress, shared between screens until it is saved. */
 class WorkoutSessionManager(
     private val clock: () -> Long = System::currentTimeMillis,
+    private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
+    private val _id = MutableStateFlow("")
+
+    /**
+     * Identity of the workout in progress, the same in its draft and in its entry of the
+     * journal; empty until the workout begins. It is what tells a second attempt to finish the
+     * workout from the first.
+     */
+    val id: String get() = _id.value
+
+    val idFlow: StateFlow<String> = _id.asStateFlow()
+
+    /** The workout saved from this manager, until another one begins. */
+    var saved: SavedWorkout? = null
+        private set
+
     private val _groups = MutableStateFlow<List<ExerciseGroup>>(emptyList())
 
     /** Exercises finished so far in the current workout. */
@@ -49,7 +66,11 @@ class WorkoutSessionManager(
     val setPosition: Int get() = setTotal - _queue.value.size
 
     fun begin() {
-        if (startedAtMs == 0L) startedAtMs = clock()
+        if (startedAtMs == 0L) {
+            startedAtMs = clock()
+            _id.value = newId()
+            saved = null
+        }
     }
 
     fun add(group: ExerciseGroup) {
@@ -128,11 +149,40 @@ class WorkoutSessionManager(
     }
 
     fun reset() {
+        clear()
+        saved = null
+    }
+
+    /** Brings back the workout a draft was made from, under its own identity. */
+    fun restore(workout: RestoredWorkout) {
+        clear()
+        _groups.value = workout.groups
+        startedAtMs = workout.startedAtMs
+        _id.value = workout.id
+        selection = workout.selection
+        _queue.value = workout.queue
+        setTotal = workout.setTotal
+    }
+
+    /**
+     * The workout was written to the journal. It is over, but a repeated attempt to finish it
+     * still gets the entry already written.
+     */
+    fun markSaved(workoutId: Long) {
+        saved = SavedWorkout(_id.value, workoutId)
+        clear()
+    }
+
+    private fun clear() {
         _groups.value = emptyList()
         startedAtMs = 0
+        _id.value = ""
         selection = null
         autoWeightKg = null
         spokenNext = false
         dropSet()
     }
 }
+
+/** A workout of the journal and the workout in progress it was saved from. */
+data class SavedWorkout(val sessionId: String, val workoutId: Long)

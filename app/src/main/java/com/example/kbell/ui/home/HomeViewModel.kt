@@ -23,6 +23,7 @@ import com.example.kbell.workout.DoneExercise
 import com.example.kbell.workout.ExerciseGroup
 import com.example.kbell.workout.ExerciseSelection
 import com.example.kbell.workout.LastUsed
+import com.example.kbell.workout.WorkoutDraft
 import com.example.kbell.workout.asSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,13 @@ data class Repeatable(val selections: List<ExerciseSelection>) {
     val summary: String get() = selections.joinToString(" · ") { "${it.exercise.name} ${it.weightKg} кг" }
 }
 
+/** A workout the app was stopped in, as the home screen offers to take it up again. */
+data class Interrupted(
+    val draft: WorkoutDraft,
+    /** What was done, the sets of the exercise that was being done included. */
+    val groups: List<ExerciseGroup>,
+)
+
 class HomeViewModel(
     private val graph: AppGraph,
     /** The model behind the provider settings; a stand-in takes its place in tests. */
@@ -52,6 +60,28 @@ class HomeViewModel(
 
     val plan: StateFlow<List<PlanItemEntity>> = graph.repository.observePlan()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * The workout a stopped process left behind, with what was done in it. Null while a workout
+     * is in progress, as its draft is then only a copy of the session.
+     */
+    val draft: StateFlow<Interrupted?> = combine(
+        graph.repository.observeDraft(),
+        graph.session.idFlow,
+        graph.repository.observeExercises(),
+    ) { draft, live, catalog ->
+        // What "continue" brings back, shown as it will be: the sets of the exercise being done included.
+        draft?.takeIf { live.isEmpty() }
+            ?.let { Interrupted(it, it.restore(catalog.associateBy { e -> e.id }::get).groups) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** True while the workout is being written to the journal. */
+    private val _finishing = MutableStateFlow(false)
+    val finishing: StateFlow<Boolean> = _finishing.asStateFlow()
+
+    /** Why the workout could not be saved; it stays in progress until it can be. */
+    private val _finishError = MutableStateFlow<String?>(null)
+    val finishError: StateFlow<String?> = _finishError.asStateFlow()
 
     /** The newest workout as it was done; null until there is one. */
     val lastWorkout: StateFlow<Repeatable?> = combine(
@@ -100,8 +130,48 @@ class HomeViewModel(
         viewModelScope.launch { repository.removeFromPlan(id) }
     }
 
-    /** Discards the workout in progress without saving it. */
-    fun discardWorkout() = session.reset()
+    /** Discards the workout in progress without saving it; its draft goes with it. */
+    fun discardWorkout() {
+        viewModelScope.launch { graph.journal.discard() }
+    }
+
+    /**
+     * Writes the workout in progress to the journal. [onSaved] gets its id; it is not called
+     * when there was nothing to save, as when the workout screen finished the workout already.
+     */
+    fun finishWorkout(onSaved: (Long) -> Unit) {
+        if (_finishing.value) return
+        _finishing.value = true
+        viewModelScope.launch {
+            try {
+                graph.journal.finish()?.let(onSaved)
+                _finishError.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _finishError.value = "Тренировка не сохранилась (${e.message ?: e.javaClass.simpleName}). " +
+                    "Она осталась в процессе — попробуйте ещё раз."
+            } finally {
+                _finishing.value = false
+            }
+        }
+    }
+
+    /** The interrupted workout goes on where it stopped. */
+    fun continueDraft() {
+        viewModelScope.launch { draft.value?.let { graph.journal.resume(it.draft) } }
+    }
+
+    /** The done part of the interrupted workout becomes a workout of the journal. */
+    fun saveDraft() {
+        val interrupted = draft.value ?: return
+        viewModelScope.launch { graph.journal.saveDraft(interrupted.draft.sessionId) }
+    }
+
+    fun deleteDraft() {
+        val interrupted = draft.value ?: return
+        viewModelScope.launch { graph.journal.deleteDraft(interrupted.draft.sessionId) }
+    }
 
     /** Asks the model for a set of exercises in the light of the workouts done so far. */
     fun askAdvisor() {
