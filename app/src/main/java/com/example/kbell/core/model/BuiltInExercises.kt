@@ -5,6 +5,11 @@ import com.example.kbell.core.pose.Posture
 /**
  * Exercises that ship with the app. Ids are fixed because [Exercise.nextStepExerciseId]
  * refers to them and saved workouts keep the id of the exercise.
+ *
+ * The first ten keep the numbers 1–10 they always had. A built-in exercise added later takes a
+ * negative number: the database hands a user's own exercise the next free positive number, so a
+ * new built-in one can never land on a record the user made. 0 keeps its meaning everywhere,
+ * "not stored yet".
  */
 object BuiltInExercises {
     const val SWING_TWO_HANDS = 1L
@@ -17,6 +22,9 @@ object BuiltInExercises {
     const val ROW = 8L
     const val GET_UP = 9L
     const val CARRY = 10L
+
+    /** The last positive id; the exercises added after it are numbered below zero. */
+    const val LAST_POSITIVE_ID = CARRY
 
     /*
      * Thresholds are in torso lengths above the hips (heights) or degrees (angles). They sit
@@ -230,4 +238,16 @@ object BuiltInExercises {
     )
 
     fun byId(id: Long): Exercise? = all.firstOrNull { it.id == id }
+
+    private val place: Map<Long, Int> = all.withIndex().associate { it.value.id to it.index }
+
+    /**
+     * The order of the library on the pick screen: the built-in exercises as in [all], then the
+     * user's own by their numbers. A built-in exercise stored with a number it no longer has
+     * comes last among them.
+     */
+    val catalogOrder: Comparator<Exercise> =
+        compareBy<Exercise> { !it.builtIn }
+            .thenBy { place[it.id] ?: Int.MAX_VALUE }
+            .thenBy { it.id }
 }

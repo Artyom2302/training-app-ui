@@ -10,16 +10,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ExerciseDao {
-    @Query("SELECT * FROM exercises ORDER BY builtIn DESC, id ASC")
+    /** In no particular order: the repository lists them in the order of the library. */
+    @Query("SELECT * FROM exercises")
     fun observeAll(): Flow<List<ExerciseEntity>>
 
     @Query("SELECT * FROM exercises WHERE id = :id")
     suspend fun byId(id: Long): ExerciseEntity?
 
-    /** Replaces the built-in exercises, so threshold tuning reaches existing installs. */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertBuiltIns(items: List<ExerciseEntity>)
-
+    /** Fails on an id that is taken: the id of a stored exercise is never replaced blindly. */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(item: ExerciseEntity): Long
 

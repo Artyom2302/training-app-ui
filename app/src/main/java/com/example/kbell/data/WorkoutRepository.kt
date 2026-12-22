@@ -1,5 +1,6 @@
 package com.example.kbell.data
 
+import androidx.room.withTransaction
 import com.example.kbell.core.model.BuiltInExercises
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
@@ -27,6 +28,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
+/** A record of the user that stands on the number of a built-in exercise. */
+data class SeedConflict(
+    val id: Long,
+    /** Name of the user's record, which is kept. */
+    val keptName: String,
+    /** Name of the built-in exercise that stays unavailable under this number. */
+    val builtInName: String,
+)
+
 /** Everything the screens need from storage. All calls are safe from any thread. */
 class WorkoutRepository(private val db: AppDatabase) {
     private val exerciseDao = db.exerciseDao()
@@ -37,22 +47,38 @@ class WorkoutRepository(private val db: AppDatabase) {
 
     /**
      * Keeps the built-in catalog and the kettlebell inventory available. Built-in exercises are
-     * written on every start: their thresholds are tuned from release to release, while the
-     * exercises the user showed on camera are never touched.
+     * written on every start, so threshold tuning reaches existing installs. A stored record is
+     * only replaced when it is the built-in exercise of the same number; the exercises the user
+     * showed on camera are never touched. All of it is one transaction: a failure leaves the
+     * library as it was.
+     *
+     * @return the built-in numbers that a record of the user occupies; those records are kept.
      */
-    suspend fun ensureSeeded() {
-        exerciseDao.upsertBuiltIns(BuiltInExercises.all.map { it.toEntity() })
+    suspend fun ensureSeeded(): List<SeedConflict> = db.withTransaction {
+        val conflicts = mutableListOf<SeedConflict>()
+        for (exercise in BuiltInExercises.all) {
+            val entity = exercise.toEntity()
+            val stored = exerciseDao.byId(entity.id)
+            when {
+                stored == null -> exerciseDao.insert(entity)
+                stored.builtIn -> exerciseDao.update(entity)
+                else -> conflicts += SeedConflict(entity.id, stored.name, exercise.name)
+            }
+        }
         if (kettlebellDao.all().isEmpty()) {
             DEFAULT_KETTLBELLS.forEach { kettlebellDao.insert(KettlebellEntity(it)) }
         }
+        conflicts
     }
 
     // Exercises ----------------------------------------------------------------------------------
 
+    /** The library: the built-in exercises in the order of the catalog, then the user's own. */
     fun observeExercises(): Flow<List<Exercise>> =
-        exerciseDao.observeAll().map { list -> list.map { it.toModel() } }
+        exerciseDao.observeAll().map { list -> list.map { it.toModel() }.sortedWith(BuiltInExercises.catalogOrder) }
 
-    suspend fun exercises(): List<Exercise> = exerciseDao.observeAll().first().map { it.toModel() }
+    suspend fun exercises(): List<Exercise> =
+        exerciseDao.observeAll().first().map { it.toModel() }.sortedWith(BuiltInExercises.catalogOrder)
 
     suspend fun exercise(id: Long): Exercise? = exerciseDao.byId(id)?.toModel()
 
