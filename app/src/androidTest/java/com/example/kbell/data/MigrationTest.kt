@@ -52,7 +52,7 @@ class MigrationTest {
     fun fromVersion3TheJournalGoalsAndTemplateAreTheSameAfterTheUpdate() {
         databaseOfVersion3()
 
-        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
+        val db = helper.runMigrationsAndValidate(name, 6, true, *AppDatabase.migrations)
 
         db.query("SELECT id, startedAt, endedAt, sessionId FROM workouts ORDER BY id").use { c ->
             val rows = ArrayList<String>()
@@ -109,7 +109,7 @@ class MigrationTest {
     fun fromVersion4TheExercisesAreReadWithABellAndTheWorkingSideAndKeepTheirData() {
         databaseOfVersion4()
 
-        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
+        val db = helper.runMigrationsAndValidate(name, 6, true, *AppDatabase.migrations)
 
         db.query("SELECT id, name, mode, noEquipment, sideRole FROM exercises").use { c ->
             assertTrue(c.moveToFirst())
@@ -130,9 +130,39 @@ class MigrationTest {
     }
 
     @Test
+    fun fromVersion5TheExercisesGetRoomForOtherNamesAndKeepTheirFlags() {
+        helper.createDatabase(name, 5).apply {
+            execSQL(
+                """
+                INSERT INTO exercises (id, name, description, mode, sides, primaryMuscles, secondaryMuscles, ruleJson,
+                    workSeconds, restSeconds, nextStepExerciseId, builtIn, templateJson, noEquipment, sideRole)
+                VALUES (-6, 'Боковая планка', 'На боку', 'TIME', 'UNILATERAL', 'CORE', '', NULL, 30, 20, NULL, 1, NULL, 1, 'SUPPORT')
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(name, 6, true, *AppDatabase.migrations)
+
+        db.query("SELECT noEquipment, sideRole, synonyms FROM exercises WHERE id = -6").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+            assertEquals("SUPPORT", c.getString(1))
+            // Stored before there were synonyms: none yet.
+            assertEquals("", c.getString(2))
+        }
+        db.execSQL("UPDATE exercises SET synonyms = 'side plank, боковая' WHERE id = -6")
+        db.query("SELECT synonyms FROM exercises WHERE id = -6").use { c ->
+            c.moveToFirst()
+            assertEquals("side plank, боковая", c.getString(0))
+        }
+        db.close()
+    }
+
+    @Test
     fun afterTheUpdateANewWorkoutStandsNextToTheOldOnesUnderItsSession() {
         databaseOfVersion3()
-        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
+        val db = helper.runMigrationsAndValidate(name, 6, true, *AppDatabase.migrations)
 
         // Workouts saved before have no session; any number of them may be empty there.
         db.execSQL("INSERT INTO workouts (startedAt, endedAt, sessionId) VALUES (300000, 360000, 'first-session')")

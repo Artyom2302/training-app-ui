@@ -86,6 +86,8 @@ data class Exercise(
     val noEquipment: Boolean = false,
     /** What a side means when the exercise is done one side at a time. */
     val sideRole: SideRole = SideRole.WORKING,
+    /** Other names the exercise goes by, so that the pick screen finds it by any of them. */
+    val synonyms: List<String> = emptyList(),
 ) {
     /** How the exercise is counted, for the screens. */
     val counting: Counting
@@ -96,6 +98,15 @@ data class Exercise(
 
     /** True when a kettlebell is part of the exercise: one is chosen, carried and counted. */
     val withBell: Boolean get() = !noEquipment
+
+    /** What is special about the exercise, as the labels on its card say one by one. */
+    val traits: List<String>
+        get() = buildList {
+            add(counting.label)
+            if (recognisable) add("автоопределение")
+            if (noEquipment) add("без гири")
+            if (sides == Sides.UNILATERAL) add(if (sideRole == SideRole.SUPPORT) "опора по очереди" else "стороны по очереди")
+        }
 }
 
 /** How a set of the exercise is measured. */
@@ -104,14 +115,48 @@ enum class Counting(val label: String) {
     BY_CAMERA("счёт камерой"),
 }
 
-/** How the exercise is counted, as a card says it before the exercise starts. */
-fun Exercise.countingLabel(): String = buildString {
-    append(counting.label)
-    if (mode == CountingMode.TIME) {
-        append(" · круг $workSeconds с, отдых $restSeconds с")
-        if (sides == Sides.UNILATERAL) append(if (sideRole == SideRole.SUPPORT) " · опора по очереди" else " · стороны по очереди")
-    } else if (recognisable) {
-        append(" · узнаётся по движению")
+/** What the pick screen offers to look for: a name, and how the exercise is done. */
+enum class Equipment(val label: String) {
+    ANY("Любой инвентарь"),
+    WITH_BELL("С гирей"),
+    WITHOUT_BELL("Без гири"),
+}
+
+/** Finding exercises in the library. */
+object CatalogSearch {
+    private val spaces = Regex("\\s+")
+
+    /** Lower case, ё as е, and no punctuation: the way people type a name. */
+    fun plain(text: String): String =
+        text.trim().lowercase().replace('ё', 'е').trim('"', '«', '»', '.', '!', ',', '?').replace(spaces, " ")
+
+    /**
+     * True when every word of the [query] is part of the name or of one of the synonyms of the
+     * exercise. An empty query fits everything.
+     */
+    fun matches(exercise: Exercise, query: String): Boolean {
+        val words = plain(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return true
+        val known = (listOf(exercise.name) + exercise.synonyms).map(::plain)
+        return words.all { word -> known.any { it.contains(word) } }
     }
-    if (noEquipment) append(" · без гири")
+
+    /**
+     * The exercises the pick screen lists under a search and its filters, in the order they came:
+     * by a word of the name or of a synonym, by a muscle group they train, by their equipment.
+     */
+    fun filter(
+        exercises: List<Exercise>,
+        query: String,
+        muscle: Muscle?,
+        equipment: Equipment,
+    ): List<Exercise> = exercises.filter { exercise ->
+        matches(exercise, query) &&
+            (muscle == null || muscle in exercise.primaryMuscles || muscle in exercise.secondaryMuscles) &&
+            when (equipment) {
+                Equipment.ANY -> true
+                Equipment.WITH_BELL -> exercise.withBell
+                Equipment.WITHOUT_BELL -> exercise.noEquipment
+            }
+    }
 }

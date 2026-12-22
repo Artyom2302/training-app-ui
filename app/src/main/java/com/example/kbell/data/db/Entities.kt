@@ -44,6 +44,8 @@ data class ExerciseEntity(
     @ColumnInfo(defaultValue = "0") val noEquipment: Boolean = false,
     /** [Exercise.sideRole] by name; the exercises stored before version 5 name the working side. */
     @ColumnInfo(defaultValue = "'WORKING'") val sideRole: String = "WORKING",
+    /** [Exercise.synonyms] separated by commas; empty for the exercises stored before version 6. */
+    @ColumnInfo(defaultValue = "''") val synonyms: String = "",
 )
 
 fun ExerciseEntity.toModel(): Exercise = Exercise(
@@ -62,6 +64,7 @@ fun ExerciseEntity.toModel(): Exercise = Exercise(
     template = templateJson?.let { runCatching { json.decodeFromString<MotionTemplate>(it) }.getOrNull() },
     noEquipment = noEquipment,
     sideRole = SideRole.entries.firstOrNull { it.name == sideRole } ?: SideRole.WORKING,
+    synonyms = synonyms.split(',').map { it.trim() }.filter { it.isNotEmpty() },
 )
 
 fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
@@ -80,6 +83,7 @@ fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
     templateJson = template?.let { json.encodeToString(it) },
     noEquipment = noEquipment,
     sideRole = sideRole.name,
+    synonyms = synonyms.joinToString(","),
 )
 
 private fun String.toMuscles(): List<Muscle> =

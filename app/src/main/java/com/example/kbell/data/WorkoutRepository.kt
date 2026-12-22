@@ -213,6 +213,17 @@ class WorkoutRepository(private val db: AppDatabase) {
     suspend fun lastUsed(): Map<Long, LastUsed> =
         setDao.latestPerExercise().associate { it.exerciseId to LastUsed(it.weightKg, it.targetReps) }
 
+    /** The exercises done most recently, the newest first; at most [limit] of them. */
+    suspend fun recentExercises(limit: Int): List<Exercise> {
+        val byId = exercises().associateBy { it.id }
+        return setDao.latestPerExercise()
+            .sortedByDescending { it.id }
+            .map { it.exerciseId }
+            .distinct()
+            .take(limit)
+            .mapNotNull(byId::get)
+    }
+
     /** The exercises of the newest workout in the order they were done; null when there is none. */
     fun observeLastWorkout(): Flow<List<DoneExercise>?> = workoutDao.observeWithSets().map { workouts ->
         workouts.firstOrNull()?.let { workout ->

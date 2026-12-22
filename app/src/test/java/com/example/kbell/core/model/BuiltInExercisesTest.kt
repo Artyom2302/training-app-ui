@@ -72,10 +72,9 @@ class BuiltInExercisesTest {
         assertEquals("опора на правую", sidePlank.sideRole.shortOf(BodySide.RIGHT))
         assertEquals("левая сторона", SideRole.WORKING.labelOf(BodySide.LEFT))
         assertEquals("левая", SideRole.WORKING.shortOf(BodySide.LEFT))
-        assertTrue(sidePlank.countingLabel().contains("по таймеру"))
-        assertTrue(sidePlank.countingLabel().contains("без гири"))
-        assertTrue(sidePlank.countingLabel().contains("опора по очереди"))
-        assertFalse(BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!.countingLabel().contains("без гири"))
+        assertEquals(listOf("по таймеру", "без гири", "опора по очереди"), sidePlank.traits)
+        assertEquals(listOf("счёт камерой", "автоопределение"), BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!.traits)
+        assertEquals(listOf("по таймеру", "стороны по очереди"), BuiltInExercises.byId(BuiltInExercises.SUITCASE_HOLD)!!.traits)
     }
 
     @Test

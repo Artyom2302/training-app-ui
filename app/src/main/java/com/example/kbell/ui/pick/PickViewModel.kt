@@ -3,8 +3,11 @@ package com.example.kbell.ui.pick
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kbell.AppGraph
+import com.example.kbell.core.model.CatalogSearch
 import com.example.kbell.core.model.CountingMode
+import com.example.kbell.core.model.Equipment
 import com.example.kbell.core.model.Exercise
+import com.example.kbell.core.model.Muscle
 import com.example.kbell.workout.DEFAULT_KETTLEBELL_KG
 import com.example.kbell.workout.DEFAULT_ROUNDS
 import com.example.kbell.workout.ExerciseSelection
@@ -14,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,6 +63,40 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
     val exercises: StateFlow<List<Exercise>> = graph.repository.observeExercises()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** What is typed into the search: words of the name or of a synonym. */
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query.asStateFlow()
+
+    /** The muscle group the list is narrowed down to; null for every muscle. */
+    private val _muscle = MutableStateFlow<Muscle?>(null)
+    val muscle: StateFlow<Muscle?> = _muscle.asStateFlow()
+
+    private val _equipment = MutableStateFlow(Equipment.ANY)
+    val equipment: StateFlow<Equipment> = _equipment.asStateFlow()
+
+    /** True while the search or a filter narrows the list down. */
+    val narrowed: StateFlow<Boolean> = combine(_query, _muscle, _equipment) { q, m, e -> q.isNotBlank() || m != null || e != Equipment.ANY }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** The muscle groups the filter can offer: those some exercise of the library trains. */
+    val muscles: StateFlow<List<Muscle>> = exercises
+        .map { list -> Muscle.entries.filter { muscle -> list.any { muscle in it.primaryMuscles } } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The library as the list shows it: what the search and the filters leave, in the order of the catalog. */
+    val shown: StateFlow<List<Exercise>> = combine(exercises, _query, _muscle, _equipment) { all, query, muscle, equipment ->
+        CatalogSearch.filter(all, query, muscle, equipment)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The exercises done most recently, to get back to one of them without looking for it. */
+    private val _recent = MutableStateFlow<List<Exercise>>(emptyList())
+    val recent: StateFlow<List<Exercise>> = _recent.asStateFlow()
+
+    /** The names that more than one exercise of the library goes by. */
+    val sharedNames: StateFlow<Set<String>> = exercises
+        .map { list -> list.groupBy { it.name }.filterValues { it.size > 1 }.keys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
     /** Available kettlebell weights in kilograms, ascending. */
     val kettlebells: StateFlow<List<Int>> = graph.repository.observeKettlebells()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -66,11 +105,34 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
     private var lastUsed: Map<Long, LastUsed> = emptyMap()
 
     init {
-        viewModelScope.launch { lastUsed = graph.repository.lastUsed() }
+        viewModelScope.launch {
+            lastUsed = graph.repository.lastUsed()
+            _recent.value = graph.repository.recentExercises(RECENT)
+        }
     }
 
     fun setSetMode(enabled: Boolean) {
         _setMode.value = enabled
+    }
+
+    fun setQuery(text: String) {
+        _query.value = text
+    }
+
+    /** Null shows every muscle group. */
+    fun setMuscle(muscle: Muscle?) {
+        _muscle.value = muscle
+    }
+
+    fun setEquipment(equipment: Equipment) {
+        _equipment.value = equipment
+    }
+
+    /** Forgets the search and the filters; the chosen set keeps its order whatever was shown. */
+    fun clearNarrowing() {
+        _query.value = ""
+        _muscle.value = null
+        _equipment.value = Equipment.ANY
     }
 
     /** A tap on a card: in a set it adds the exercise and opens its options, otherwise it chooses it. */
@@ -174,4 +236,9 @@ class PickViewModel(private val graph: AppGraph) : ViewModel() {
         restSeconds = restSeconds,
         rounds = rounds,
     )
+
+    private companion object {
+        /** Exercises in the row of the recent ones. */
+        const val RECENT = 6
+    }
 }

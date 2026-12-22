@@ -178,6 +178,46 @@ class WorkoutPlanParserTest {
     }
 
     @Test
+    fun `an exercise is found by the id of the catalog, however its name is spelled`() {
+        val plan = parse(
+            """{"exercises": [
+                {"id": -5, "name": "планка", "weight_kg": 0, "work_seconds": 30, "rounds": 3},
+                {"id": "-2", "name": "Удержание одной рукой"},
+                {"id": 3, "name": "Приседания", "weight_kg": 16},
+                {"id": 999, "name": "Тяга в наклоне", "weight_kg": 16},
+                {"id": 12, "name": "Выдумка"}
+            ]}""",
+        )
+        assertEquals(
+            listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.RACKED_HOLD_ONE_HAND, BuiltInExercises.GOBLET_SQUAT, BuiltInExercises.ROW),
+            plan.exercises.map { it.exercise.id },
+        )
+    }
+
+    @Test
+    fun `a name that two exercises could share is not enough without an id`() {
+        val plank = BuiltInExercises.byId(BuiltInExercises.FOREARM_PLANK)!!
+        val own = plank.copy(id = 77, name = plank.name, builtIn = false, description = "Как я её делаю")
+        val catalog = CATALOG + own
+
+        // "Планка" alone fits both planks of the catalog; the exact name fits two exercises.
+        assertNull(WorkoutPlanParser.find("планка", catalog))
+        assertNull(WorkoutPlanParser.find(plank.name, catalog))
+        assertNull(WorkoutPlanParser.find("Боковая планка", CATALOG + plank.copy(id = 78, name = "Боковая планка")))
+        // With the id there is no doubt.
+        assertEquals(own, WorkoutPlanParser.parse("""{"exercises": [{"id": 77}]}""", catalog, BELLS, emptyList()).exercises.single().exercise)
+        // An id the catalog does not have falls back to the name alone, with the same rule.
+        val fallenBack = WorkoutPlanParser.parse("""{"exercises": [{"id": 999, "name": "Рывок"}, {"id": 78}]}""", catalog, BELLS, emptyList())
+        assertEquals(listOf(BuiltInExercises.SNATCH), fallenBack.exercises.map { it.exercise.id })
+        try {
+            WorkoutPlanParser.parse("""{"exercises": [{"id": 999, "name": "Планка на предплечьях"}]}""", catalog, BELLS, emptyList())
+            fail("a name two exercises share was taken")
+        } catch (e: ProviderException) {
+            assertTrue(e.message.orEmpty().isNotEmpty())
+        }
+    }
+
+    @Test
     fun `an answer without a usable exercise is refused`() {
         for (text in listOf("Не могу помочь.", "{broken", """{"exercises": [{"name": "Бег"}]}""")) {
             try {
@@ -206,8 +246,9 @@ class WorkoutPromptTest {
         val expectedDate = java.text.SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(java.util.Date(now))
         assertTrue(text, text.contains("Сегодня: $expectedDate."))
         assertTrue(text, text.contains("Гири пользователя: 8 кг, 16 кг, 24 кг."))
-        assertTrue(text, text.contains("- Махи двумя руками — по повторениям, обе стороны сразу; основные мышцы: "))
-        assertTrue(text, text.contains("- Переноска — по времени, одна сторона за подход; основные мышцы: Кор, Ноги"))
+        assertTrue(text, text.contains("- 1: Махи двумя руками — по повторениям, обе стороны сразу; основные мышцы: "))
+        assertTrue(text, text.contains("- 10: Переноска — по времени, одна сторона за подход; основные мышцы: Кор, Ноги"))
+        assertTrue(text, text.contains("id — число перед названием"))
         assertTrue(text, text.contains("- Пора усложнить: Гоблет-присед: возьмите 16 кг."))
         assertTrue(text, text.contains("Прошлые тренировки: 2, старые сверху."))
         assertTrue(text, text.contains("Гоблет-присед 8 кг: 10, 10 норм"))
@@ -219,8 +260,8 @@ class WorkoutPromptTest {
     fun `the model is told which exercises go without a kettlebell`() {
         val plank = BuiltInExercises.byId(BuiltInExercises.FOREARM_PLANK)!!
         val text = WorkoutPrompt.user(AdvisorInput(now, BELLS, listOf(plank, CARRY), emptyList(), emptyList()))
-        assertTrue(text, text.contains("- Планка на предплечьях — по времени, обе стороны сразу, без инвентаря; основные мышцы: Кор"))
-        assertTrue(text, text.contains("- Переноска — по времени, одна сторона за подход; основные мышцы: Кор, Ноги"))
+        assertTrue(text, text.contains("- -5: Планка на предплечьях — по времени, обе стороны сразу, без инвентаря; основные мышцы: Кор"))
+        assertTrue(text, text.contains("- 10: Переноска — по времени, одна сторона за подход; основные мышцы: Кор, Ноги"))
 
         // The journal names no bell for an exercise that has none.
         val withPlank = workout(1, day = now, set(plank, 0, 0).copy(durationMs = 30_000), set(CARRY, 24, 0).copy(durationMs = 40_000))
