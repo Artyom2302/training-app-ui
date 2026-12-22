@@ -278,6 +278,7 @@ class SessionEngine(
         )
     }
 
+    /** The side as the exercise means it: the working one, or the one the body rests on. */
     private fun sideSuffix(side: BodySide?): String =
-        if (side == null) "" else ", ${side.label} сторона"
+        if (side == null) "" else ", ${exercise.sideRole.labelOf(side)}"
 }

@@ -27,6 +27,7 @@ object WorkoutPrompt {
           что пора усложнить, где отстаёт сторона. Не повторяй без необходимости прошлую тренировку.
         - Вес бери только из гирь пользователя. Для нового упражнения или упражнения, которое давно
           не делали, бери умеренный вес: не тяжелее, чем в похожих прошлых упражнениях.
+          Для упражнения без инвентаря гиря не нужна: weight_kg = 0.
         - Упражнение по повторениям: задай target_reps (цель в подходе) и sets (сколько подходов).
           Упражнение по времени: задай work_seconds, rest_seconds и rounds (0 — без ограничения).
         - Первым ставь махи или другое мощное упражнение, последним — переноску или упражнение на кор.
@@ -41,7 +42,8 @@ object WorkoutPrompt {
           "advice": "что учесть перед тренировкой",
           "exercises": [
             {"name": "Махи двумя руками", "weight_kg": 16, "target_reps": 10, "sets": 3, "note": "на что обратить внимание"},
-            {"name": "Переноска", "weight_kg": 24, "work_seconds": 40, "rest_seconds": 20, "rounds": 3, "note": "на что обратить внимание"}
+            {"name": "Переноска", "weight_kg": 24, "work_seconds": 40, "rest_seconds": 20, "rounds": 3, "note": "на что обратить внимание"},
+            {"name": "Планка на предплечьях", "weight_kg": 0, "work_seconds": 30, "rest_seconds": 30, "rounds": 3, "note": "на что обратить внимание"}
           ]
         }
     """.trimIndent()
@@ -69,12 +71,13 @@ object WorkoutPrompt {
         }
     }
 
-    /** An exercise in one line: how it is counted and what it trains. */
+    /** An exercise in one line: how it is counted, what it trains, and whether it needs a bell. */
     fun describe(exercise: Exercise): String {
         val mode = if (exercise.mode == CountingMode.REPS) "по повторениям" else "по времени"
         val sides = if (exercise.sides == Sides.UNILATERAL) "одна сторона за подход" else "обе стороны сразу"
         val secondary = exercise.secondaryMuscles.joinToString(", ") { it.label }
-        return "${exercise.name} — $mode, $sides; основные мышцы: ${exercise.primaryMuscles.joinToString(", ") { it.label }}" +
+        val equipment = if (exercise.noEquipment) ", без инвентаря" else ""
+        return "${exercise.name} — $mode, $sides$equipment; основные мышцы: ${exercise.primaryMuscles.joinToString(", ") { it.label }}" +
             (if (secondary.isEmpty()) "" else "; второстепенные: $secondary")
     }
 
@@ -88,7 +91,9 @@ object WorkoutPrompt {
 
     private fun group(sets: List<LoggedSet>): String {
         val first = sets.first()
-        return "${first.exercise.name} ${first.weightKg} кг: " + sets.joinToString(", ") { set ->
+        // An exercise without equipment was not done with any bell, and none is named.
+        val bell = if (first.exercise.noEquipment) "" else " ${first.weightKg} кг"
+        return "${first.exercise.name}$bell: " + sets.joinToString(", ") { set ->
             val base = if (set.exercise.mode == CountingMode.TIME) "${set.durationMs / 1000} с" else "${set.reps}"
             val side = if (set.exercise.sides == Sides.UNILATERAL && set.side != null) {
                 if (set.side == BodySide.LEFT) " л" else " п"

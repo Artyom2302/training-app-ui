@@ -39,6 +39,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
 import com.example.kbell.core.model.Ru
+import com.example.kbell.core.model.countingLabel
 import com.example.kbell.ui.NumberChosen
 import com.example.kbell.ui.Stepper
 import com.example.kbell.ui.appGraph
@@ -207,7 +208,9 @@ private fun SetChips(set: List<PickViewModel.Selection>, onRemove: (Long) -> Uni
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${index + 1}. ${exercise.name} · ${item.weightKg} кг",
+                        listOf("${index + 1}. ${exercise.name}", item.weightKg.takeIf { it > 0 }?.let { "$it кг" } ?: "")
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · "),
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(start = 12.dp),
                     )
@@ -304,6 +307,12 @@ private fun ExerciseCard(
                 exercise.primaryMuscles.joinToString(" · ") { it.label },
                 style = MaterialTheme.typography.labelMedium,
             )
+            // How the exercise will be counted, said before it starts.
+            Text(
+                exercise.countingLabel(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             options?.let {
                 Options(
                     selection = it,
@@ -326,8 +335,13 @@ private fun Options(
     vm: PickViewModel,
     onRemove: (() -> Unit)?,
 ) {
-    Text("Гиря", style = MaterialTheme.typography.titleSmall)
-    WeightChips(selection.weightKg, weights, vm::setWeight)
+    if (exercise.noEquipment) {
+        // Done with the body alone: there is no kettlebell to choose, and none is put in its place.
+        Text("Без инвентаря", style = MaterialTheme.typography.titleSmall)
+    } else {
+        Text("Гиря", style = MaterialTheme.typography.titleSmall)
+        WeightChips(selection.weightKg, weights, vm::setWeight)
+    }
 
     if (exercise.mode == CountingMode.REPS) {
         Text("Цель по повторениям в подходе", style = MaterialTheme.typography.titleSmall)

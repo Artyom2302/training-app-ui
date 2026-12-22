@@ -65,10 +65,8 @@ object WorkoutPlanParser {
         history: List<WorkoutLog>,
     ): PlannedExercise? {
         val exercise = find(item.text("name") ?: return null, catalog) ?: return null
-        val weight = item.int("weight_kg").takeIf { it > 0 }?.let { wanted -> bells.minByOrNull { abs(it - wanted) } }
-            ?: lastWeightOf(exercise, history)
-            ?: bells.firstOrNull()
-            ?: DEFAULT_WEIGHT
+        // An exercise without equipment goes with no bell, whatever the model says or was used before.
+        val weight = if (exercise.noEquipment) 0 else planWeight(item, exercise, bells, history)
         val note = item.text("note")?.trim()?.take(MAX_TEXT_LENGTH)?.takeIf { it.isNotEmpty() }
         val sets = item.int("sets").takeIf { it > 0 }?.coerceAtMost(MAX_SETS) ?: DEFAULT_SETS
 
@@ -97,6 +95,13 @@ object WorkoutPlanParser {
             )
         }
     }
+
+    /** The bell of an exercise with one: the nearest the user has to what the model named, else the last one, else the lightest. */
+    private fun planWeight(item: JsonObject, exercise: Exercise, bells: List<Int>, history: List<WorkoutLog>): Int =
+        item.int("weight_kg").takeIf { it > 0 }?.let { wanted -> bells.minByOrNull { abs(it - wanted) } }
+            ?: lastWeightOf(exercise, history)
+            ?: bells.firstOrNull()
+            ?: DEFAULT_WEIGHT
 
     /** The catalog exercise the model meant: by name first, then ignoring case and ё, then by containment. */
     fun find(name: String, catalog: List<Exercise>): Exercise? {

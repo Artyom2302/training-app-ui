@@ -8,7 +8,23 @@ enum class CountingMode { REPS, TIME }
 /** Whether the exercise is performed with both arms at once or one side at a time. */
 enum class Sides { BILATERAL, UNILATERAL }
 
-enum class BodySide(val label: String) { LEFT("левая"), RIGHT("правая") }
+enum class BodySide(
+    val label: String,
+    /** The same side as the object of an action: «опора на левую сторону». */
+    val accusative: String,
+) { LEFT("левая", "левую"), RIGHT("правая", "правую") }
+
+/** What the side of a one-sided exercise means: the side that works, or the one the body rests on. */
+enum class SideRole {
+    WORKING,
+    SUPPORT;
+
+    /** The side as the exercise means it, in the nominative: «левая сторона» or «опора на левую сторону». */
+    fun labelOf(side: BodySide): String = if (this == SUPPORT) "опора на ${side.accusative} сторону" else "${side.label} сторона"
+
+    /** The same, short enough for a line of a list: «левая» or «опора на левую». */
+    fun shortOf(side: BodySide): String = if (this == SUPPORT) "опора на ${side.accusative}" else side.label
+}
 
 enum class Muscle(val label: String) {
     QUADS("Ноги"),
@@ -66,4 +82,36 @@ data class Exercise(
     val builtIn: Boolean,
     /** How the exercise looks in body signals; null when it cannot be recognised by motion. */
     val template: MotionTemplate? = null,
-)
+    /** Done with the body alone: no kettlebell is chosen for it, and none is counted in the load. */
+    val noEquipment: Boolean = false,
+    /** What a side means when the exercise is done one side at a time. */
+    val sideRole: SideRole = SideRole.WORKING,
+) {
+    /** How the exercise is counted, for the screens. */
+    val counting: Counting
+        get() = if (mode == CountingMode.TIME) Counting.BY_TIME else Counting.BY_CAMERA
+
+    /** True when the exercise can be recognised from its movement before it is chosen. */
+    val recognisable: Boolean get() = template != null
+
+    /** True when a kettlebell is part of the exercise: one is chosen, carried and counted. */
+    val withBell: Boolean get() = !noEquipment
+}
+
+/** How a set of the exercise is measured. */
+enum class Counting(val label: String) {
+    BY_TIME("по таймеру"),
+    BY_CAMERA("счёт камерой"),
+}
+
+/** How the exercise is counted, as a card says it before the exercise starts. */
+fun Exercise.countingLabel(): String = buildString {
+    append(counting.label)
+    if (mode == CountingMode.TIME) {
+        append(" · круг $workSeconds с, отдых $restSeconds с")
+        if (sides == Sides.UNILATERAL) append(if (sideRole == SideRole.SUPPORT) " · опора по очереди" else " · стороны по очереди")
+    } else if (recognisable) {
+        append(" · узнаётся по движению")
+    }
+    if (noEquipment) append(" · без гири")
+}

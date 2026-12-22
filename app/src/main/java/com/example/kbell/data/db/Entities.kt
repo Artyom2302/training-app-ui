@@ -1,5 +1,6 @@
 package com.example.kbell.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -14,6 +15,7 @@ import com.example.kbell.core.model.Muscle
 import com.example.kbell.core.model.RepRule
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.core.model.Sides
 import com.example.kbell.workout.RecordedSet
 import kotlinx.serialization.encodeToString
@@ -38,6 +40,10 @@ data class ExerciseEntity(
     val builtIn: Boolean,
     /** [Exercise.template] as JSON; null for exercises that are not recognised by motion. */
     val templateJson: String?,
+    /** Added in version 5; false for the exercises stored before. */
+    @ColumnInfo(defaultValue = "0") val noEquipment: Boolean = false,
+    /** [Exercise.sideRole] by name; the exercises stored before version 5 name the working side. */
+    @ColumnInfo(defaultValue = "'WORKING'") val sideRole: String = "WORKING",
 )
 
 fun ExerciseEntity.toModel(): Exercise = Exercise(
@@ -54,6 +60,8 @@ fun ExerciseEntity.toModel(): Exercise = Exercise(
     nextStepExerciseId = nextStepExerciseId,
     builtIn = builtIn,
     template = templateJson?.let { runCatching { json.decodeFromString<MotionTemplate>(it) }.getOrNull() },
+    noEquipment = noEquipment,
+    sideRole = SideRole.entries.firstOrNull { it.name == sideRole } ?: SideRole.WORKING,
 )
 
 fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
@@ -70,6 +78,8 @@ fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
     nextStepExerciseId = nextStepExerciseId,
     builtIn = builtIn,
     templateJson = template?.let { json.encodeToString(it) },
+    noEquipment = noEquipment,
+    sideRole = sideRole.name,
 )
 
 private fun String.toMuscles(): List<Muscle> =

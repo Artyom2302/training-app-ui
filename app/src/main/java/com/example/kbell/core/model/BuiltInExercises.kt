@@ -27,6 +27,18 @@ object BuiltInExercises {
     const val LAST_POSITIVE_ID = CARRY
 
     /*
+     * Added with the second release. Exercises without repetitions are counted by time: they
+     * have no rule and no motion template, so they are never recognised by movement and are
+     * chosen by hand. None of them leads on to another by itself.
+     */
+    const val RACKED_HOLD_TWO_HANDS = -1L
+    const val RACKED_HOLD_ONE_HAND = -2L
+    const val SUITCASE_HOLD = -3L
+    const val MARCH_IN_PLACE = -4L
+    const val FOREARM_PLANK = -5L
+    const val SIDE_PLANK = -6L
+
+    /*
      * Thresholds are in torso lengths above the hips (heights) or degrees (angles). They sit
      * roughly a third of the way from each end of the expected range, so a repetition is counted
      * as soon as the movement clearly covers both ends. Tune them with the debug overlay.
@@ -234,6 +246,97 @@ object BuiltInExercises {
             restSeconds = 20,
             nextStepExerciseId = null,
             builtIn = true,
+        ),
+        Exercise(
+            id = RACKED_HOLD_TWO_HANDS,
+            name = "Удержание гири у груди двумя руками",
+            description = "Гиря у груди двумя руками, локти прижаты. Стойте неподвижно до конца круга.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.QUADS, Muscle.BACK, Muscle.SHOULDERS),
+            rule = null,
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = RACKED_HOLD_ONE_HAND,
+            name = "Удержание гири у плеча одной рукой",
+            description = "Гиря у плеча одной рукой, локоть прижат, корпус не заваливается. " +
+                "По кругу на каждую руку, стороны чередуются.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS, Muscle.ARMS, Muscle.BACK),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = SUITCASE_HOLD,
+            name = "Статическое удержание гири сбоку",
+            description = "Гиря в опущенной руке сбоку. Стойте на месте с прямой спиной, не наклоняясь в сторону. " +
+                "По кругу на каждую руку.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.ARMS, Muscle.SHOULDERS, Muscle.BACK),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = MARCH_IN_PLACE,
+            name = "Марш на месте с гирей у груди",
+            description = "Гиря у груди двумя руками. Поочерёдно поднимайте колени, не сходя с места. Считается по времени: " +
+                "шаги повторениями не считаются.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.QUADS, Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = FOREARM_PLANK,
+            name = "Планка на предплечьях",
+            description = "Упор на предплечья и носки, тело — прямая линия, без гири. Считается по времени.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
+        ),
+        Exercise(
+            id = SIDE_PLANK,
+            name = "Боковая планка",
+            description = "Упор на предплечье и бок стопы, тело — прямая линия, без гири. " +
+                "По кругу на каждую сторону; сторона здесь — та, на которой лежит опора.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS, Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
+            sideRole = SideRole.SUPPORT,
         ),
     )
 

@@ -38,7 +38,10 @@ import kotlinx.coroutines.launch
 /** A workout that is over, with every exercise resolved from the catalog, ready to be done again. */
 data class Repeatable(val selections: List<ExerciseSelection>) {
     /** The exercises with their kettlebells, as the card shows them. */
-    val summary: String get() = selections.joinToString(" · ") { "${it.exercise.name} ${it.weightKg} кг" }
+    val summary: String
+        get() = selections.joinToString(" · ") { selection ->
+            selection.weightKg.takeIf { it > 0 }?.let { "${selection.exercise.name} $it кг" } ?: selection.exercise.name
+        }
 }
 
 /** A workout the app was stopped in, as the home screen offers to take it up again. */
@@ -234,7 +237,8 @@ class HomeViewModel(
             catalog[done.exerciseId]?.let { exercise ->
                 ExerciseSelection(
                     exercise = exercise,
-                    weightKg = done.weightKg,
+                    // An exercise without equipment is not given the bell of a workout saved before it had none.
+                    weightKg = if (exercise.noEquipment) 0 else done.weightKg,
                     targetReps = if (exercise.mode == CountingMode.REPS) done.targetReps else null,
                     workSeconds = exercise.workSeconds,
                     restSeconds = exercise.restSeconds,

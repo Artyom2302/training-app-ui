@@ -153,6 +153,31 @@ class WorkoutPlanParserTest {
     }
 
     @Test
+    fun `an exercise without equipment gets no kettlebell, whatever the model or the journal says`() {
+        val plank = BuiltInExercises.byId(BuiltInExercises.FOREARM_PLANK)!!
+        val plan = parse(
+            """{"exercises": [
+                {"name": "Планка на предплечьях", "weight_kg": 24, "work_seconds": 30, "rest_seconds": 30, "rounds": 3},
+                {"name": "Боковая планка"},
+                {"name": "Махи двумя руками"}
+            ]}""",
+            history = listOf(workout(1, day = 0, set(SWING, 16, 10))),
+        )
+
+        // Neither the weight the model made up nor the lightest bell of the user.
+        assertEquals(0, plan.exercises[0].weightKg)
+        assertEquals(0, plan.exercises[1].weightKg)
+        assertEquals(30, plan.exercises[0].workSeconds)
+        assertEquals(3, plan.exercises[0].rounds)
+        // An exercise with a bell still gets one.
+        assertEquals(16, plan.exercises[2].weightKg)
+
+        // Nor the weight a workout saved by an older version may have given it.
+        val oddJournal = listOf(workout(1, day = 0, set(plank, 24, 0)))
+        assertEquals(0, parse("""{"exercises": [{"name": "Планка на предплечьях"}]}""", oddJournal).exercises.single().weightKg)
+    }
+
+    @Test
     fun `an answer without a usable exercise is refused`() {
         for (text in listOf("Не могу помочь.", "{broken", """{"exercises": [{"name": "Бег"}]}""")) {
             try {
@@ -188,6 +213,21 @@ class WorkoutPromptTest {
         assertTrue(text, text.contains("Гоблет-присед 8 кг: 10, 10 норм"))
         assertTrue(text, text.contains("Жим над головой 12 кг: 5 л тяж"))
         assertTrue(text, text.contains("Переноска 24 кг: 60 с"))
+    }
+
+    @Test
+    fun `the model is told which exercises go without a kettlebell`() {
+        val plank = BuiltInExercises.byId(BuiltInExercises.FOREARM_PLANK)!!
+        val text = WorkoutPrompt.user(AdvisorInput(now, BELLS, listOf(plank, CARRY), emptyList(), emptyList()))
+        assertTrue(text, text.contains("- Планка на предплечьях — по времени, обе стороны сразу, без инвентаря; основные мышцы: Кор"))
+        assertTrue(text, text.contains("- Переноска — по времени, одна сторона за подход; основные мышцы: Кор, Ноги"))
+
+        // The journal names no bell for an exercise that has none.
+        val withPlank = workout(1, day = now, set(plank, 0, 0).copy(durationMs = 30_000), set(CARRY, 24, 0).copy(durationMs = 40_000))
+        val described = WorkoutPrompt.describe(withPlank)
+        assertTrue(described, described.contains("Планка на предплечьях: 30 с"))
+        assertTrue(described, described.contains("Переноска 24 кг: 40 с"))
+        assertTrue(WorkoutPrompt.system().contains("weight_kg = 0"))
     }
 
     @Test

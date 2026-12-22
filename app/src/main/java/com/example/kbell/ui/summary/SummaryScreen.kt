@@ -89,11 +89,19 @@ fun SummaryScreen(workoutId: Long, onBack: () -> Unit, onTeach: () -> Unit = {})
                 Text("Нагрузка по мышцам", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Как распределился объём за период: ${Ru.plural(state.periodWorkouts, "тренировка", "тренировки", "тренировок")}. " +
-                        "Объём — вес гири, умноженный на повторения.",
+                        "Объём — вес гири, умноженный на повторения. Упражнения без гири в объём не входят, " +
+                        "их время показано отдельно.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 state.muscles.forEach { MuscleBar(it) }
+                // Time is all that an exercise without a bell leaves in the journal: it stands apart from the load.
+                if (state.withoutBell.isNotEmpty()) {
+                    Text("Без гири", style = MaterialTheme.typography.titleSmall)
+                    state.withoutBell.forEach { row ->
+                        Text("${row.name}: ${formatDuration(row.durationMs)}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
 
                 Text("Советы", style = MaterialTheme.typography.titleMedium)
                 val hasAdvice = state.balance.isNotEmpty() || state.sides.isNotEmpty() || state.progression.isNotEmpty()
@@ -123,7 +131,7 @@ private val contentPadding = PaddingValues(16.dp)
 private fun ExerciseBlock(row: ExerciseRow, onRate: (ExerciseRow, SetRating) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${row.name} · ${row.weightKg} кг", style = MaterialTheme.typography.titleSmall)
+            Text(if (row.withBell) "${row.name} · ${row.weightKg} кг" else "${row.name} · без гири", style = MaterialTheme.typography.titleSmall)
             Text(row.sets.joinToString(", ") { it.text }, style = MaterialTheme.typography.bodyMedium)
             // The phone is in hand only now: one touch rates the whole exercise.
             Text("Как было?", style = MaterialTheme.typography.titleSmall)

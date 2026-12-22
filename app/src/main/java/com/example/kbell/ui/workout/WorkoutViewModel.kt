@@ -14,6 +14,7 @@ import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
 import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.core.model.Sides
 import com.example.kbell.core.pose.AutoStart
 import com.example.kbell.core.pose.BodySignals
@@ -94,6 +95,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val inSet: Boolean = false,
         /** True for one-arm exercises. */
         val unilateral: Boolean = false,
+        /** What a side means for the exercise: the one that works, or the one the body rests on. */
+        val sideRole: SideRole = SideRole.WORKING,
         /** Time mode: side of the round that starts next. */
         val nextSide: BodySide? = null,
         val snapshot: SessionSnapshot? = null,
@@ -224,6 +227,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                     mode = selected.exercise.mode,
                     weightKg = selected.weightKg,
                     unilateral = selected.exercise.sides == Sides.UNILATERAL,
+                    sideRole = selected.exercise.sideRole,
                     nextSide = sessionEngine.upcomingSide(),
                     snapshot = sessionEngine.snapshot(),
                 )
@@ -336,7 +340,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
             // to read its name, and the countdown waits for the announcement to be heard.
             if (graph.session.takeSpokenNext()) {
                 val lead = if (graph.session.hasNext) "Следующее упражнение: " else "Последнее упражнение: "
-                selection?.let { voice.speak("$lead${it.exercise.name}, ${Ru.kilograms(it.weightKg)}", flush = true) }
+                // An exercise without equipment is named alone: there is no bell to speak of.
+                val bell = selection?.takeIf { it.weightKg > 0 }?.let { ", ${Ru.kilograms(it.weightKg)}" } ?: ""
+                selection?.let { voice.speak("$lead${it.exercise.name}$bell", flush = true) }
                 startNotBeforeMs = now() + ANNOUNCEMENT_MS
             }
             launch { graph.poseStream.frames.collect { frame -> onPoseFrame(frame) } }
@@ -453,6 +459,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                 description = exercise.description,
                 mode = exercise.mode,
                 unilateral = exercise.sides == Sides.UNILATERAL,
+                sideRole = exercise.sideRole,
                 nextSide = sessionEngine.upcomingSide(),
                 snapshot = sessionEngine.snapshot(),
                 candidates = emptyList(),

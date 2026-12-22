@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
  *     adb shell am broadcast -a com.example.kbell.demo.GO --es motion swing
  *
  * `--ez wide true` gives the frame of a phone lying on its side, for the landscape screen.
- * Movements: still, swing, swing1, squat, lunge, clean, press, snatch, row, circle, curl, bentclean, getup.
+ * Movements: still, swing, swing1, squat, lunge, clean, press, snatch, row, circle, curl, bentclean, getup,
+ * and for the exercises counted by time: rack (the bell held at the chest), march, plank, sideplank.
  * While a clip is recorded, the figure is also handed to the recorder as stills. `…demo.OFF`
  * hands the frames back to the camera. Typing into the settings is slow on an emulator, so the
  * AI provider can be set the same way:

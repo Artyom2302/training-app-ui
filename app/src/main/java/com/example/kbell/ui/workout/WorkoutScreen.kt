@@ -53,6 +53,7 @@ import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.data.AppSettings
 import com.example.kbell.ui.Caption
 import com.example.kbell.ui.appGraph
@@ -155,15 +156,18 @@ fun WorkoutScreen(
                         readyTitle = "Всё в кадре — начинаем",
                     ) {
                         Text(
-                            listOfNotNull(state.setProgress, state.exerciseName, "${state.weightKg} кг").joinToString(" · "),
+                            listOfNotNull(state.setProgress, state.exerciseName, state.weightKg.takeIf { it > 0 }?.let { "$it кг" })
+                                .joinToString(" · "),
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(state.description, style = MaterialTheme.typography.bodySmall)
-                        // The rounds of a one-arm exercise take turns: this is the last moment to choose where to begin.
+                        // The rounds of a one-sided exercise take turns: this is the last moment to choose where to begin.
                         if (state.unilateral && state.mode == CountingMode.TIME) {
                             state.nextSide?.let { side ->
+                                // For a side plank the side is the one the body rests on, and the button says so.
+                                val what = if (state.sideRole == SideRole.SUPPORT) "опора" else "сторона"
                                 OutlinedButton(onClick = vm::toggleNextSide, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Первая сторона: ${side.label}")
+                                    Text("Первая $what: ${side.label}")
                                 }
                             }
                         }
@@ -279,7 +283,7 @@ private fun BoxScope.DetectingStatus(state: WorkoutViewModel.UiState) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Caption("Определение упражнения")
-            Caption("${state.weightKg} кг")
+            state.weightKg.takeIf { it > 0 }?.let { Caption("$it кг") }
         }
         if (!state.personVisible) Caption("Человека нет в кадре")
         state.error?.let { message ->
@@ -370,7 +374,8 @@ private fun BoxScope.RunningOverlay(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Caption(state.exerciseName)
-            Caption("${state.weightKg} кг")
+            // Nothing is said of a bell for an exercise that goes without one.
+            state.weightKg.takeIf { it > 0 }?.let { Caption("$it кг") }
         }
         state.lastSpoken?.let { Caption("Сказано: $it") }
         if (!state.personVisible) Caption("Человека нет в кадре")
@@ -524,7 +529,9 @@ private fun endingWarning(snapshot: SessionSnapshot): String? {
     return "До конца упражнения ${Ru.seconds(secondsLeft(left))} — начните подход, чтобы продолжить"
 }
 
-private fun sideLabel(side: BodySide?): String = side?.let { " · ${it.label} сторона" } ?: ""
+/** The side of the set or round as the exercise means it: «левая сторона», or «опора на левую сторону». */
+private fun sideLabel(state: WorkoutViewModel.UiState, side: BodySide?): String =
+    side?.let { " · ${state.sideRole.labelOf(it)}" } ?: ""
 
 private fun bigText(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot): String =
     when (snapshot.phase) {
@@ -541,22 +548,22 @@ private fun subText(state: WorkoutViewModel.UiState, snapshot: SessionSnapshot):
         SessionPhase.WAITING -> "Начинайте — считаю повторения"
 
         SessionPhase.ACTIVE ->
-            "Подход ${snapshot.setNumber} · всего ${Ru.reps(snapshot.totalReps)}${sideLabel(snapshot.side)}"
+            "Подход ${snapshot.setNumber} · всего ${Ru.reps(snapshot.totalReps)}${sideLabel(state, snapshot.side)}"
 
         SessionPhase.RESTING ->
             if (state.mode == CountingMode.TIME) {
                 "Отдых · следующий круг начнётся сам"
             } else {
-                "Подход ${snapshot.setNumber} завершён: ${Ru.reps(snapshot.repsInSet)}${sideLabel(snapshot.side)}. Отдых"
+                "Подход ${snapshot.setNumber} завершён: ${Ru.reps(snapshot.repsInSet)}${sideLabel(state, snapshot.side)}. Отдых"
             }
 
         SessionPhase.READY -> "Приготовьтесь"
 
-        SessionPhase.COUNTDOWN -> "Приготовьтесь · круг ${snapshot.round}${sideLabel(snapshot.side)}"
+        SessionPhase.COUNTDOWN -> "Приготовьтесь · круг ${snapshot.round}${sideLabel(state, snapshot.side)}"
 
         SessionPhase.WORK -> {
             val of = if (snapshot.roundsTotal > 0) " из ${snapshot.roundsTotal}" else ""
-            "Круг ${snapshot.round}$of${sideLabel(snapshot.side)} · ${Ru.reps(snapshot.repsInSet)}"
+            "Круг ${snapshot.round}$of${sideLabel(state, snapshot.side)} · ${Ru.reps(snapshot.repsInSet)}"
         }
 
         SessionPhase.DONE ->
@@ -604,7 +611,8 @@ private fun FinishSheet(
             val results: @Composable ColumnScope.() -> Unit = {
                 Text("Упражнение завершено", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "${state.exerciseName} · ${state.weightKg} кг",
+                    listOf(state.exerciseName, state.weightKg.takeIf { it > 0 }?.let { "$it кг" } ?: "без гири")
+                        .joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -624,7 +632,7 @@ private fun FinishSheet(
                     }
                 }
                 state.sets.forEachIndexed { index, set ->
-                    FinishSetLine(set, onRate = { rating -> onRate(index, rating) })
+                    FinishSetLine(state.sideRole, set, onRate = { rating -> onRate(index, rating) })
                 }
                 // The person's own account is the surest way to see a wrong count.
                 if (state.debugRecording) {
@@ -647,7 +655,11 @@ private fun FinishSheet(
                             .fillMaxWidth()
                             .heightIn(min = 52.dp),
                     ) {
-                        Text("Следующее: ${next.exerciseName} · ${next.weightKg} кг", textAlign = TextAlign.Center)
+                        Text(
+                            listOf("Следующее: ${next.exerciseName}", next.weightKg.takeIf { it > 0 }?.let { "$it кг" } ?: "")
+                                .filter { it.isNotEmpty() }.joinToString(" · "),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                     TextButton(onClick = onSkipNext, modifier = Modifier.fillMaxWidth()) {
                         Text("Пропустить ${next.exerciseName}", textAlign = TextAlign.Center)
@@ -698,13 +710,13 @@ private fun FinishSheet(
 }
 
 @Composable
-private fun FinishSetLine(set: RecordedSet, onRate: (SetRating) -> Unit) {
+private fun FinishSetLine(sideRole: SideRole, set: RecordedSet, onRate: (SetRating) -> Unit) {
     val value = if (set.kind == SetKind.TIMED) {
         "${set.durationMs / 1000} с"
     } else {
         Ru.reps(set.reps)
     }
-    val side = set.side?.let { " · ${it.label}" } ?: ""
+    val side = set.side?.let { " · ${sideRole.shortOf(it)}" } ?: ""
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Подход ${set.setNumber}$side: $value", style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

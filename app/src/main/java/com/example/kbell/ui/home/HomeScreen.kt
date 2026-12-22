@@ -222,12 +222,15 @@ fun HomeScreen(
 private fun DoneLines(groups: List<ExerciseGroup>) {
     groups.forEach { group ->
         Text(
-            "${group.exercise.name}, ${group.weightKg} кг: ${Ru.sets(group.sets.size)} · " +
-                repsOrTime(group.totalReps),
+            listOf("${group.exercise.name}${withBell(group.weightKg)}", "${Ru.sets(group.sets.size)} · ${repsOrTime(group.totalReps)}")
+                .joinToString(": "),
             style = MaterialTheme.typography.bodyMedium,
         )
     }
 }
+
+/** The kettlebell of an exercise, as a line names it; empty when the exercise goes without one. */
+private fun withBell(weightKg: Int): String = if (weightKg > 0) ", $weightKg кг" else ""
 
 /** Asks the model for a set of exercises and shows the answer; nothing leaves the phone before the tap. */
 @Composable
@@ -327,7 +330,7 @@ private fun AdvisorCard(
 private fun PlannedLine(number: Int, item: PlannedExercise) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            "$number. ${item.exercise.name} · ${item.weightKg} кг · ${expectedOf(item)}",
+            "$number. ${item.exercise.name}${withBell(item.weightKg)} · ${expectedOf(item)}",
             style = MaterialTheme.typography.bodyMedium,
         )
         item.note?.let {

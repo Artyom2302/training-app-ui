@@ -33,11 +33,12 @@ data class LastUsed(
 /**
  * How to do the exercise: as it was done last time when that is known, else with the
  * [fallbackWeight]. A weight the inventory no longer has gives way to its lightest kettlebell.
+ * An exercise without equipment gets no kettlebell at all.
  */
 fun Exercise.asSelection(last: LastUsed?, inventory: List<Int>, fallbackWeight: Int = 0): ExerciseSelection =
     ExerciseSelection(
         exercise = this,
-        weightKg = weightInInventory(last?.weightKg ?: fallbackWeight, inventory),
+        weightKg = if (noEquipment) 0 else weightInInventory(last?.weightKg ?: fallbackWeight, inventory),
         targetReps = if (mode == CountingMode.REPS) last?.targetReps else null,
         workSeconds = workSeconds,
         restSeconds = restSeconds,

@@ -56,6 +56,12 @@ object LoadModel {
         }
         return result
     }
+
+    /**
+     * Time spent on exercises without equipment. They carry no weight, so the load says nothing
+     * of them; the time is shown apart from it.
+     */
+    fun timeWithoutBell(sets: List<LoggedSet>): Long = sets.filter { it.exercise.noEquipment }.sumOf { it.durationMs }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -80,10 +86,15 @@ object BalanceRule {
         val total = load.values.sum()
         if (total <= 0.0) return emptyList()
         val performed = sets.map { it.exercise.id }.toSet()
+        // An exercise without equipment adds nothing to the load, but its muscles were trained
+        // all the same: they are not reported as neglected.
+        val trainedWithoutBell = sets.filter { it.exercise.noEquipment }
+            .flatMap { it.exercise.primaryMuscles + it.exercise.secondaryMuscles }
+            .toSet()
         val evenShare = 1.0 / Muscle.entries.size
         return Muscle.entries.map { muscle ->
             val share = load.getValue(muscle) / total
-            val lagging = share < evenShare * LAGGING_FACTOR
+            val lagging = share < evenShare * LAGGING_FACTOR && muscle !in trainedWithoutBell
             BalanceAdvice(
                 muscle = muscle,
                 share = share,
@@ -178,7 +189,8 @@ object ProgressionRule {
 
             val exercise = exercises.getValue(id)
             val weight = recent.last().maxOf { it.weightKg }
-            val heavier = inventory.filter { it > weight }.minOrNull()
+            // An exercise without equipment has no bell to make heavier.
+            val heavier = inventory.filter { it > weight }.minOrNull()?.takeUnless { exercise.noEquipment }
             val next = exercise.nextStepExerciseId?.let(byId::get)
             when {
                 heavier != null -> ProgressionAdvice(exercise, weight, ProgressionKind.HEAVIER_BELL, heavier, null)
@@ -231,22 +243,23 @@ object AdviceText {
     fun side(advice: SideAdvice): Advice {
         val timed = advice.exercise.mode == CountingMode.TIME
         val unit = if (timed) "секунд" else "повторений"
+        // The side as the exercise means it: "левая сторона", or "опора на левую сторону" for a side plank.
+        val weak = advice.exercise.sideRole.labelOf(advice.weakSide).replaceFirstChar { it.uppercase() }
         return Advice(
             title = "Стороны не в балансе: ${advice.exercise.name}",
-            detail = "${advice.weakSide.label.replaceFirstChar { it.uppercase() }} сторона отстаёт: " +
-                "${advice.weakAmount} против ${advice.strongAmount} $unit. Добавьте подход на слабую сторону.",
+            detail = "$weak отстаёт: ${advice.weakAmount} против ${advice.strongAmount} $unit. Добавьте подход на слабую сторону.",
             exerciseId = advice.exercise.id,
         )
     }
 
     fun progression(advice: ProgressionAdvice): Advice {
         val title = "Пора усложнить: ${advice.exercise.name}"
+        // An exercise without equipment was not done with any bell, and none is named.
+        val felt = if (advice.exercise.noEquipment) "Два тренировки подряд было легко." else "Два тренировки подряд было легко с ${advice.weightKg} кг."
         val detail = when (advice.kind) {
-            ProgressionKind.HEAVIER_BELL -> "Два тренировки подряд было легко с ${advice.weightKg} кг. Возьмите ${advice.targetWeightKg} кг."
-            ProgressionKind.HARDER_VARIATION -> "Два тренировки подряд было легко с ${advice.weightKg} кг, а гирей тяжелее нет. " +
-                "Попробуйте усложнённый вариант: «${advice.nextExercise?.name}»."
-            ProgressionKind.MORE_VOLUME -> "Два тренировки подряд было легко с ${advice.weightKg} кг. " +
-                "Добавьте около 20% повторений или времени за подход."
+            ProgressionKind.HEAVIER_BELL -> "$felt Возьмите ${advice.targetWeightKg} кг."
+            ProgressionKind.HARDER_VARIATION -> "$felt, а гирей тяжелее нет. Попробуйте усложнённый вариант: «${advice.nextExercise?.name}»."
+            ProgressionKind.MORE_VOLUME -> "$felt Добавьте около 20% повторений или времени за подход."
         }
         return Advice(title, detail, advice.exercise.id)
     }

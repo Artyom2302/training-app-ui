@@ -142,7 +142,9 @@ class TimedRoundTracker(
         when (phase) {
             TimedPhase.COUNTDOWN -> {
                 val left = (countEndMs - nowMs).coerceAtLeast(0L)
-                val sec = ((left + 999) / 1000).toInt()
+                // A round that starts without a countdown of its own announces no last second: the
+                // countdown the person just heard was the app's.
+                val sec = if (left > 0L) ((left + 999) / 1000).toInt() else 0
                 if (sec != lastCountdownSec) {
                     lastCountdownSec = sec
                     events += TimedEvent.Countdown(upcomingRound, side, sec)

@@ -41,6 +41,20 @@ class WorkoutModelsTest {
     }
 
     @Test
+    fun `an exercise without equipment gets no kettlebell from anywhere`() {
+        val plank = BuiltInExercises.byId(BuiltInExercises.FOREARM_PLANK)!!
+        // Not from the journal, not from the inventory, not from the default.
+        for (last in listOf(null, LastUsed(24, 10))) {
+            for (bells in listOf(inventory, emptyList())) {
+                val selection = plank.asSelection(last, bells, fallbackWeight = 16)
+                assertEquals(0, selection.weightKg)
+                assertNull(selection.targetReps)
+                assertEquals(plank.workSeconds, selection.workSeconds)
+            }
+        }
+    }
+
+    @Test
     fun `the exercises of a workout keep their order and another kettlebell makes another exercise`() {
         val sets = listOf(
             DoneSet(1, "Махи", 16, 10),

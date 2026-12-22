@@ -52,7 +52,7 @@ class MigrationTest {
     fun fromVersion3TheJournalGoalsAndTemplateAreTheSameAfterTheUpdate() {
         databaseOfVersion3()
 
-        val db = helper.runMigrationsAndValidate(name, 4, true, *AppDatabase.migrations)
+        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
 
         db.query("SELECT id, startedAt, endedAt, sessionId FROM workouts ORDER BY id").use { c ->
             val rows = ArrayList<String>()
@@ -76,14 +76,55 @@ class MigrationTest {
                 rows,
             )
         }
-        db.query("SELECT id, name, builtIn, ruleJson, templateJson FROM exercises").use { c ->
+        db.query("SELECT id, name, builtIn, ruleJson, templateJson, noEquipment, sideRole FROM exercises").use { c ->
             assertTrue(c.moveToFirst())
             assertEquals(11L, c.getLong(0))
             assertEquals("Мой рывок", c.getString(1))
             assertEquals(0, c.getInt(2))
             assertEquals("""{"signal":"WRIST_HEIGHT","enter":0.2,"exit":1.1}""", c.getString(3))
             assertEquals("""{"signal":"WRIST_HEIGHT","low":-0.5,"high":2.15,"arms":"ONE","elbowMin":160.0,"elbowMax":176.0}""", c.getString(4))
+            // Stored before the flags existed: done with a bell, naming the working side.
+            assertEquals(0, c.getInt(5))
+            assertEquals("WORKING", c.getString(6))
             assertTrue(!c.moveToNext())
+        }
+        db.close()
+    }
+
+    /** A version 4 database: the schema of version 5 minus the two flags of an exercise. */
+    private fun databaseOfVersion4() {
+        helper.createDatabase(name, 4).apply {
+            execSQL(
+                """
+                INSERT INTO exercises (id, name, description, mode, sides, primaryMuscles, secondaryMuscles, ruleJson,
+                    workSeconds, restSeconds, nextStepExerciseId, builtIn, templateJson)
+                VALUES (-1, 'Удержание гири у груди', 'Стойте', 'TIME', 'BILATERAL', 'CORE', '', NULL, 40, 20, NULL, 0, NULL)
+                """.trimIndent(),
+            )
+            close()
+        }
+    }
+
+    @Test
+    fun fromVersion4TheExercisesAreReadWithABellAndTheWorkingSideAndKeepTheirData() {
+        databaseOfVersion4()
+
+        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
+
+        db.query("SELECT id, name, mode, noEquipment, sideRole FROM exercises").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(-1L, c.getLong(0))
+            assertEquals("Удержание гири у груди", c.getString(1))
+            assertEquals("TIME", c.getString(2))
+            assertEquals(0, c.getInt(3))
+            assertEquals("WORKING", c.getString(4))
+        }
+        // The flags can be set on the migrated database and are read back.
+        db.execSQL("UPDATE exercises SET noEquipment = 1, sideRole = 'SUPPORT' WHERE id = -1")
+        db.query("SELECT noEquipment, sideRole FROM exercises WHERE id = -1").use { c ->
+            c.moveToFirst()
+            assertEquals(1, c.getInt(0))
+            assertEquals("SUPPORT", c.getString(1))
         }
         db.close()
     }
@@ -91,7 +132,7 @@ class MigrationTest {
     @Test
     fun afterTheUpdateANewWorkoutStandsNextToTheOldOnesUnderItsSession() {
         databaseOfVersion3()
-        val db = helper.runMigrationsAndValidate(name, 4, true, *AppDatabase.migrations)
+        val db = helper.runMigrationsAndValidate(name, 5, true, *AppDatabase.migrations)
 
         // Workouts saved before have no session; any number of them may be empty there.
         db.execSQL("INSERT INTO workouts (startedAt, endedAt, sessionId) VALUES (300000, 360000, 'first-session')")

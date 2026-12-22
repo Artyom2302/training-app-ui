@@ -292,6 +292,12 @@ private fun ConfirmForm(draft: ExerciseDraft, note: String?, vm: TeachViewModel,
                 onClick = { vm.setSides(Sides.UNILATERAL) },
                 label = { Text("По одной стороне") },
             )
+            // Done with the body alone: no kettlebell is chosen for it later.
+            FilterChip(
+                selected = draft.noEquipment,
+                onClick = vm::toggleNoEquipment,
+                label = { Text("Без инвентаря") },
+            )
         }
 
         if (timed) {
