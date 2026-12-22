@@ -53,6 +53,13 @@ kotlin {
     }
 }
 
+// Every database version is written to schemas/, so a migration can be tested against the real
+// schema of the version it starts from.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.incremental", "true")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
