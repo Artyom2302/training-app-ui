@@ -281,6 +281,27 @@ class JournalTest {
     }
 
     @Test
+    fun aDraftAskedForJustAsTheWorkoutIsFinishedDoesNotOutliveIt() = runBlocking {
+        // Seen on an emulator: the screen writes the draft after committing the last exercise and
+        // finishes the workout at once. The draft must never land after the save deleted it.
+        repeat(12) { round ->
+            session.choose(ExerciseSelection(swing, 16))
+            session.add(swings.copy(sets = squats.sets + set(2, round + 1)))
+
+            coroutineScope {
+                listOf(
+                    async(Dispatchers.Default) { journal.writeDraft(null) },
+                    async(Dispatchers.Default) { journal.finish() },
+                    async(Dispatchers.Default) { journal.writeDraft(swings) },
+                ).awaitAll()
+            }
+
+            assertEquals("round $round", 0, count("SELECT COUNT(*) FROM drafts"))
+            assertEquals(round + 1, db.workoutDao().all().size)
+        }
+    }
+
+    @Test
     fun aSetRatedOnTheResultsIsInTheNextDraft() = runBlocking {
         val rated = RecordedSet(setNumber = 1, side = null, kind = SetKind.REPS, reps = 10, durationMs = 20_000, startedAtMs = 1_000, endedAtMs = 2_000, rating = SetRating.HARD)
         repository.writeDraft(WorkoutDraft.of("stopped", 5_000, emptyList(), ExerciseGroup(swing, 16, listOf(rated)), null, emptyList(), 0), 6_000)

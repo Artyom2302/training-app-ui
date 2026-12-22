@@ -163,8 +163,8 @@ class WorkoutRepository(private val db: AppDatabase) {
     /** The newest draft of a workout in progress; null when there is none. */
     fun observeDraft(): Flow<WorkoutDraft?> = draftDao.observeLatest().map { it?.let(::draftOf) }
 
-    /** Keeps the draft of one workout in progress, alone: a draft of another workout is dropped. */
-    suspend fun writeDraft(draft: WorkoutDraft, now: Long) {
+    /** Keeps the draft of one workout in progress, alone: a draft of another workout is dropped in the same transaction. */
+    suspend fun writeDraft(draft: WorkoutDraft, now: Long) = db.withTransaction {
         draftDao.deleteOthers(draft.sessionId)
         draftDao.upsert(DraftEntity(draft.sessionId, draft.startedAtMs, WorkoutDraft.encode(draft), now))
     }

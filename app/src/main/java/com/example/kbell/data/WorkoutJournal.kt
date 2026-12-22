@@ -16,8 +16,12 @@ class WorkoutJournal(
     private val session: WorkoutSessionManager,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    /** Finishes and discards take turns: two finishes at once must not both find the workout unsaved. */
-    private val finishing = Mutex()
+    /**
+     * Every change of the workout takes its turn. The screen writes the draft right after it
+     * commits an exercise and then finishes the workout; without the order kept, the draft could
+     * land in the database after the save deleted it and outlive its workout.
+     */
+    private val lock = Mutex()
 
     /**
      * Saves the workout in progress [sessionId] and clears it. Returns the id of the workout in
@@ -28,7 +32,7 @@ class WorkoutJournal(
      * entry the first one wrote. A finish that arrives after its workout was discarded saves
      * nothing, whatever is in progress by then.
      */
-    suspend fun finish(sessionId: String = session.id): Long? = finishing.withLock {
+    suspend fun finish(sessionId: String = session.id): Long? = lock.withLock {
         if (sessionId != session.id) {
             return@withLock session.saved?.takeIf { it.sessionId == sessionId }?.workoutId
         }
@@ -40,7 +44,7 @@ class WorkoutJournal(
     }
 
     /** Throws the workout in progress away without saving it, its draft included. */
-    suspend fun discard() = finishing.withLock {
+    suspend fun discard() = lock.withLock {
         val sessionId = session.id
         session.reset()
         if (sessionId.isNotEmpty()) repository.deleteDraft(sessionId)
@@ -49,11 +53,12 @@ class WorkoutJournal(
     /**
      * Brings the draft of the workout in step with what is done. [pending] is the exercise being
      * done with its closed sets: they are not part of the workout until the exercise is over.
-     * Nothing is written before the workout has begun.
+     * Nothing is written before the workout has begun — or once it is over, as with a draft
+     * asked for just as the workout was being finished.
      */
-    suspend fun writeDraft(pending: ExerciseGroup?) {
+    suspend fun writeDraft(pending: ExerciseGroup?) = lock.withLock {
         val sessionId = session.id
-        if (sessionId.isEmpty()) return
+        if (sessionId.isEmpty()) return@withLock
         repository.writeDraft(
             WorkoutDraft.of(
                 sessionId = sessionId,
@@ -69,7 +74,7 @@ class WorkoutJournal(
     }
 
     /** The workout of a draft goes on: back into the workout in progress under its own identity. */
-    suspend fun resume(draft: WorkoutDraft) {
+    suspend fun resume(draft: WorkoutDraft) = lock.withLock {
         val library = repository.exercises().associateBy { it.id }
         session.restore(draft.restore(library::get))
         // The workout lives in the session again; its next draft is written under the same identity.
