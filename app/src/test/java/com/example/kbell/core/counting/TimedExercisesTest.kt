@@ -24,6 +24,10 @@ class TimedExercisesTest {
         BuiltInExercises.MARCH_IN_PLACE,
         BuiltInExercises.FOREARM_PLANK,
         BuiltInExercises.SIDE_PLANK,
+        BuiltInExercises.DEADLIFT,
+        BuiltInExercises.ROMANIAN_DEADLIFT,
+        BuiltInExercises.FLOOR_PRESS,
+        BuiltInExercises.WALL_SIT,
     ).map { BuiltInExercises.byId(it)!! }
 
     /** A person holding the bell at the chest and stepping in place: the knees bend one after the other. */

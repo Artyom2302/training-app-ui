@@ -34,32 +34,38 @@ class BuiltInExercisesTest {
     }
 
     @Test
-    fun `the exercises counted by time have no repetitions and lead nowhere`() {
-        assertEquals(16, BuiltInExercises.all.size)
+    fun `new releases preserve the order and counting mode of the library`() {
+        assertEquals(22, BuiltInExercises.all.size)
         val added = BuiltInExercises.all.filter { it.id < 0 }
         assertEquals(
             listOf(
                 BuiltInExercises.RACKED_HOLD_TWO_HANDS, BuiltInExercises.RACKED_HOLD_ONE_HAND, BuiltInExercises.SUITCASE_HOLD,
                 BuiltInExercises.MARCH_IN_PLACE, BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK,
+                BuiltInExercises.DEADLIFT, BuiltInExercises.ROMANIAN_DEADLIFT, BuiltInExercises.BICEPS_CURL,
+                BuiltInExercises.FLOOR_PRESS, BuiltInExercises.AIR_SQUAT, BuiltInExercises.WALL_SIT,
             ),
             added.map { it.id },
         )
         for (exercise in added) {
-            assertEquals(exercise.name, CountingMode.TIME, exercise.mode)
-            // Counted by time: no rule to follow, nothing to recognise it by, no exercise it leads on to.
-            assertNull(exercise.rule)
+            if (exercise.id == BuiltInExercises.BICEPS_CURL || exercise.id == BuiltInExercises.AIR_SQUAT) {
+                assertEquals(CountingMode.REPS, exercise.mode)
+                assertTrue(exercise.rule != null)
+                assertEquals(Counting.BY_CAMERA, exercise.counting)
+            } else {
+                assertEquals(exercise.name, CountingMode.TIME, exercise.mode)
+                assertNull(exercise.rule)
+                assertEquals(Counting.BY_TIME, exercise.counting)
+            }
             assertNull(exercise.template)
             assertNull(exercise.nextStepExerciseId)
             assertFalse(exercise.recognisable)
-            assertEquals(Counting.BY_TIME, exercise.counting)
             assertTrue(exercise.name, exercise.description.isNotBlank())
             assertTrue(exercise.name, exercise.primaryMuscles.isNotEmpty())
             assertTrue(exercise.name, exercise.workSeconds > 0)
             assertTrue(exercise.name, exercise.restSeconds >= 0)
         }
-        // Only the planks go without a bell, and only the side plank rests on its side.
         assertEquals(
-            listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK),
+            listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK, BuiltInExercises.AIR_SQUAT, BuiltInExercises.WALL_SIT),
             BuiltInExercises.all.filter { it.noEquipment }.map { it.id },
         )
         assertEquals(listOf(BuiltInExercises.SIDE_PLANK), BuiltInExercises.all.filter { it.sideRole == SideRole.SUPPORT }.map { it.id })

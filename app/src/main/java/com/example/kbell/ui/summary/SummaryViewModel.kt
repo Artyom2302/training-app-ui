@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kbell.AppGraph
 import com.example.kbell.core.model.BodySide
+import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Muscle
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
@@ -43,8 +44,8 @@ data class ExerciseRow(
     val sets: List<SetRow>,
 )
 
-/** Time spent on an exercise without equipment; the load in kilogram-reps does not show it. */
-data class TimeRow(val name: String, val durationMs: Long)
+/** Work without a kettlebell, measured in the exercise's own units. */
+data class BodyweightRow(val name: String, val durationMs: Long, val reps: Int?)
 
 /** One muscle group's share of the load in the period, for the bar chart. */
 data class MuscleRow(
@@ -64,8 +65,7 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
         val exercises: List<ExerciseRow> = emptyList(),
         val totalReps: Int = 0,
         val muscles: List<MuscleRow> = emptyList(),
-        /** Exercises done without equipment, with the time spent on each; shown apart from the load. */
-        val withoutBell: List<TimeRow> = emptyList(),
+        val withoutBell: List<BodyweightRow> = emptyList(),
         val balance: List<Advice> = emptyList(),
         val sides: List<Advice> = emptyList(),
         val progression: List<Advice> = emptyList(),
@@ -113,11 +113,17 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
                     )
                 }
 
-            // Time without equipment goes with the load chart: the same window, read as logged sets, which carry the exercise.
             val withoutBell = windowSets
                 .filter { it.exercise.noEquipment }
                 .groupBy { it.exercise.id }
-                .map { (_, sets) -> TimeRow(sets.first().exercise.name, sets.sumOf { it.durationMs }) }
+                .map { (_, sets) ->
+                    val exercise = sets.first().exercise
+                    BodyweightRow(
+                        name = exercise.name,
+                        durationMs = sets.sumOf { it.durationMs },
+                        reps = if (exercise.mode == CountingMode.REPS) sets.sumOf { it.reps } else null,
+                    )
+                }
 
             _ui.update {
                 it.copy(
