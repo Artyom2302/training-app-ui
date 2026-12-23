@@ -90,16 +90,16 @@ fun SummaryScreen(workoutId: Long, onBack: () -> Unit, onTeach: () -> Unit = {})
                 Text(
                     "Как распределился объём за период: ${Ru.plural(state.periodWorkouts, "тренировка", "тренировки", "тренировок")}. " +
                         "Объём — вес гири, умноженный на повторения. Упражнения без гири в объём не входят, " +
-                        "их время показано отдельно.",
+                        "их повторы и время показаны отдельно.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 state.muscles.forEach { MuscleBar(it) }
-                // Time is all that an exercise without a bell leaves in the journal: it stands apart from the load.
                 if (state.withoutBell.isNotEmpty()) {
                     Text("Без гири", style = MaterialTheme.typography.titleSmall)
                     state.withoutBell.forEach { row ->
-                        Text("${row.name}: ${formatDuration(row.durationMs)}", style = MaterialTheme.typography.bodyMedium)
+                        val result = row.reps?.let { Ru.reps(it) } ?: formatDuration(row.durationMs)
+                        Text("${row.name} · $result", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
 

@@ -43,6 +43,23 @@ class CatalogSearchTest {
     }
 
     @Test
+    fun `new exercises are found by common names and equipment`() {
+        val queries = mapOf(
+            "классическая становая" to BuiltInExercises.DEADLIFT,
+            "RDL" to BuiltInExercises.ROMANIAN_DEADLIFT,
+            "на бицепс" to BuiltInExercises.BICEPS_CURL,
+            "жим лежа" to BuiltInExercises.FLOOR_PRESS,
+            "воздушный присед" to BuiltInExercises.AIR_SQUAT,
+            "приседания без гири" to BuiltInExercises.AIR_SQUAT,
+            "wall sit" to BuiltInExercises.WALL_SIT,
+        )
+        for ((query, id) in queries) {
+            val matches = CatalogSearch.filter(BuiltInExercises.all, query, null, Equipment.ANY)
+            assertEquals(query, listOf(id), matches.map { it.id })
+        }
+    }
+
+    @Test
     fun `the list keeps its order under a search and the filters`() {
         val all = BuiltInExercises.all
         assertEquals(all, CatalogSearch.filter(all, "", null, Equipment.ANY))
@@ -51,14 +68,14 @@ class CatalogSearchTest {
         assertEquals(listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK), planks.map { it.id })
 
         val withoutBell = CatalogSearch.filter(all, "", null, Equipment.WITHOUT_BELL)
-        assertEquals(listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK), withoutBell.map { it.id })
-        assertEquals(all.size - 2, CatalogSearch.filter(all, "", null, Equipment.WITH_BELL).size)
+        assertEquals(planks + listOf(byId(BuiltInExercises.AIR_SQUAT), byId(BuiltInExercises.WALL_SIT)), withoutBell)
+        assertEquals(all.size - 4, CatalogSearch.filter(all, "", null, Equipment.WITH_BELL).size)
 
         // The core is trained by many exercises; only the ones without a bell are left with the filter on.
         val coreWithoutBell = CatalogSearch.filter(all, "", Muscle.CORE, Equipment.WITHOUT_BELL)
-        assertEquals(listOf(BuiltInExercises.FOREARM_PLANK, BuiltInExercises.SIDE_PLANK), coreWithoutBell.map { it.id })
+        assertEquals(planks + byId(BuiltInExercises.AIR_SQUAT), coreWithoutBell)
         assertEquals(emptyList<Exercise>(), CatalogSearch.filter(all, "", Muscle.CHEST, Equipment.WITHOUT_BELL))
-        assertTrue(CatalogSearch.filter(all, "", Muscle.CHEST, Equipment.ANY).all { Muscle.CHEST in it.primaryMuscles })
+        assertEquals(listOf(byId(BuiltInExercises.FLOOR_PRESS)), CatalogSearch.filter(all, "", Muscle.CHEST, Equipment.WITH_BELL))
     }
 
     @Test

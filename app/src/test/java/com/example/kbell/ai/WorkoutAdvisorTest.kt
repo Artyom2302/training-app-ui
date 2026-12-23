@@ -82,7 +82,7 @@ class WorkoutPlanParserTest {
         val plan = parse(
             """
             {"exercises": [
-              {"name": "жим", "weight_kg": 16},
+              {"name": "жим над", "weight_kg": 16},
               {"name": "  ГОБЛЕТ-ПРИСЕД ", "weight_kg": 16},
               {"name": "«Рывок» гири", "weight_kg": 16},
               {"name": "Подтягивания", "weight_kg": 16},
@@ -94,6 +94,26 @@ class WorkoutPlanParserTest {
         assertEquals("Тренировка", plan.title)
         assertEquals("", plan.reason)
         assertNull(plan.advice)
+    }
+
+    @Test
+    fun `ambiguous presses and pulls require a specific name or catalog id`() {
+        assertNull(WorkoutPlanParser.find("жим", CATALOG))
+        assertNull(WorkoutPlanParser.find("тяга", CATALOG))
+        assertEquals(BuiltInExercises.FLOOR_PRESS, WorkoutPlanParser.find("жим гири лежа", CATALOG)?.id)
+        val plan = parse(
+            """{"exercises": [
+                {"name": "жим"},
+                {"name": "тяга"},
+                {"id": -10, "name": "жим"},
+                {"id": 6, "name": "жим"},
+                {"id": -8, "name": "тяга"}
+            ]}""",
+        )
+        assertEquals(
+            listOf(BuiltInExercises.FLOOR_PRESS, BuiltInExercises.PRESS, BuiltInExercises.ROMANIAN_DEADLIFT),
+            plan.exercises.map { it.exercise.id },
+        )
     }
 
     @Test
@@ -175,6 +195,24 @@ class WorkoutPlanParserTest {
         // Nor the weight a workout saved by an older version may have given it.
         val oddJournal = listOf(workout(1, day = 0, set(plank, 24, 0)))
         assertEquals(0, parse("""{"exercises": [{"name": "Планка на предплечьях"}]}""", oddJournal).exercises.single().weightKg)
+    }
+
+    @Test
+    fun `a plan supports unweighted repetitions and timed kettlebell exercises together`() {
+        val plan = parse(
+            """{"exercises": [
+                {"id": -11, "weight_kg": 24, "target_reps": 12},
+                {"id": -10, "weight_kg": 16, "rounds": 4}
+            ]}""",
+        )
+        val (squat, press) = plan.exercises
+        assertEquals(BuiltInExercises.AIR_SQUAT, squat.exercise.id)
+        assertEquals(0, squat.weightKg)
+        assertEquals(12, squat.targetReps)
+        assertEquals(BuiltInExercises.FLOOR_PRESS, press.exercise.id)
+        assertEquals(16, press.weightKg)
+        assertEquals(4, press.rounds)
+        assertNull(press.targetReps)
     }
 
     @Test

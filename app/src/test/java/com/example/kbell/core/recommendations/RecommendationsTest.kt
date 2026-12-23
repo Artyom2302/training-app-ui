@@ -60,7 +60,7 @@ class RecommendationsTest {
 
         val adviceWithRowDone = BalanceRule.evaluate(onlySquats + set(BuiltInExercises.ROW), catalog)
             .single { it.muscle == Muscle.CHEST }
-        assertTrue(adviceWithRowDone.suggestions.isEmpty())
+        assertEquals(listOf(BuiltInExercises.FLOOR_PRESS), adviceWithRowDone.suggestions.map { it.id })
     }
 
     @Test

@@ -37,6 +37,12 @@ object BuiltInExercises {
     const val MARCH_IN_PLACE = -4L
     const val FOREARM_PLANK = -5L
     const val SIDE_PLANK = -6L
+    const val DEADLIFT = -7L
+    const val ROMANIAN_DEADLIFT = -8L
+    const val BICEPS_CURL = -9L
+    const val FLOOR_PRESS = -10L
+    const val AIR_SQUAT = -11L
+    const val WALL_SIT = -12L
 
     /*
      * Synonyms are the other names people type into the search of the pick screen.
@@ -163,7 +169,7 @@ object BuiltInExercises {
         Exercise(
             id = PRESS,
             name = "Жим над головой",
-            synonyms = listOf("жим", "толчок", "швунг", "press", "push press"),
+            synonyms = listOf("жим стоя", "толчок", "швунг", "press", "push press"),
             description = "Жим, швунг или толчок из упора у плеча в положение над головой.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -209,7 +215,7 @@ object BuiltInExercises {
         Exercise(
             id = ROW,
             name = "Тяга в наклоне",
-            synonyms = listOf("тяга", "тяга гири", "row"),
+            synonyms = listOf("тяга к поясу", "тяга гири к поясу", "row"),
             description = "Корпус наклонён, гиря одной рукой к поясу.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -355,6 +361,104 @@ object BuiltInExercises {
             builtIn = true,
             noEquipment = true,
             sideRole = SideRole.SUPPORT,
+        ),
+        Exercise(
+            id = DEADLIFT,
+            name = "Становая тяга с гирей",
+            synonyms = listOf("становая тяга гири", "классическая становая", "kettlebell deadlift"),
+            description = "Гиря между стопами. Возьмите дужку двумя руками, выпрямитесь и верните гирю на пол. " +
+                "За интервал выполните несколько подъёмов.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR, Muscle.QUADS),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.CORE),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = ROMANIAN_DEADLIFT,
+            name = "Румынская тяга с гирей",
+            synonyms = listOf("румынка", "румынская тяга гири", "romanian deadlift", "rdl"),
+            description = "Начните стоя с гирей в обеих руках. Слегка согните колени, отведите таз назад " +
+                "и опустите гирю вдоль ног. Выпрямитесь. Касаться пола не нужно.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.POSTERIOR),
+            secondaryMuscles = listOf(Muscle.BACK, Muscle.CORE),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = BICEPS_CURL,
+            name = "Сгибание рук с гирей",
+            synonyms = listOf("подъём гири на бицепс", "сгибания двумя руками", "biceps curl"),
+            description = "Держите гирю двумя руками, локти у корпуса. Согните руки и опустите гирю. " +
+                "Повтор засчитывается при разгибании рук. Оба локтя должны быть в кадре.",
+            mode = CountingMode.REPS,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.ARMS),
+            secondaryMuscles = listOf(Muscle.SHOULDERS),
+            rule = RepRule(SignalId.ELBOW_ANGLE, enter = 110.0, exit = 145.0),
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = FLOOR_PRESS,
+            name = "Жим гири лёжа на полу",
+            synonyms = listOf("жим лёжа одной рукой", "жим с пола", "floor press"),
+            description = "Лёжа на спине, выжмите гирю одной рукой вверх от груди и плавно опустите " +
+                "локоть до пола. Меняйте руку каждый круг. Для равного времени выберите чётное число кругов.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CHEST),
+            secondaryMuscles = listOf(Muscle.ARMS, Muscle.SHOULDERS),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = AIR_SQUAT,
+            name = "Воздушные приседания",
+            synonyms = listOf("приседания без гири", "воздушный присед", "приседания с собственным весом", "air squat", "bodyweight squat"),
+            description = "Приседайте с собственным весом. Держите колени и стопы в кадре. " +
+                "Камера засчитывает повтор, когда вы встаёте из приседа.",
+            mode = CountingMode.REPS,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.QUADS, Muscle.POSTERIOR),
+            secondaryMuscles = listOf(Muscle.CORE),
+            rule = RepRule(SignalId.KNEE_ANGLE, enter = 115.0, exit = 145.0),
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
+        ),
+        Exercise(
+            id = WALL_SIT,
+            name = "Стульчик у стены",
+            synonyms = listOf("статический присед", "стульчик у стенки", "wall sit"),
+            description = "Прижмитесь спиной к стене и опуститесь в положение сидя. " +
+                "Удерживайте его до конца интервала.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.QUADS),
+            secondaryMuscles = listOf(Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
         ),
     )
 

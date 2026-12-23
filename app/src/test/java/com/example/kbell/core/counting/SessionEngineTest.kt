@@ -85,6 +85,29 @@ class SessionEngineTest {
     }
 
     @Test
+    fun `air squats count with lowered hands while goblet squats still require the bell`() {
+        for (id in listOf(BuiltInExercises.AIR_SQUAT, BuiltInExercises.GOBLET_SQUAT)) {
+            val engine = SessionEngine(BuiltInExercises.byId(id)!!, config())
+            drive(engine, 0, 5 * FRAMES_PER_CYCLE) { t ->
+                val knee = 132.0 + 43.0 * Math.cos(phaseOf(t))
+                signals(t, -0.2).copy(leftKneeAngle = knee, rightKneeAngle = knee)
+            }
+            assertEquals(if (id == BuiltInExercises.AIR_SQUAT) 5 else 0, engine.totalReps)
+        }
+    }
+
+    @Test
+    fun `curls count full cycles of both elbows and ignore shallow bends`() {
+        val engine = SessionEngine(BuiltInExercises.byId(BuiltInExercises.BICEPS_CURL)!!, config())
+        drive(engine, 0, 6 * FRAMES_PER_CYCLE) { t ->
+            val elbow = if (t < 2 * CYCLE_MS) 150.0 + 20.0 * Math.cos(phaseOf(t))
+                else 115.0 + 55.0 * Math.cos(phaseOf(t))
+            signals(t, 0.3).copy(leftElbowAngle = elbow, rightElbowAngle = elbow)
+        }
+        assertEquals(4, engine.totalReps)
+    }
+
+    @Test
     fun `ten swings are counted aloud from one to ten`() {
         val engine = SessionEngine(BuiltInExercises.byId(BuiltInExercises.SWING_TWO_HANDS)!!, config())
         val events = drive(engine, startMs = 0, frames = 10 * FRAMES_PER_CYCLE) { signals(it, swingValue(it)) }
