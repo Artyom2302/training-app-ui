@@ -2,6 +2,11 @@ package com.example.kbell.ui.workout
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -30,12 +36,15 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +63,7 @@ import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
 import com.example.kbell.core.model.SideRole
+import com.example.kbell.core.pose.TrackingHint
 import com.example.kbell.data.AppSettings
 import com.example.kbell.ui.Caption
 import com.example.kbell.ui.appGraph
@@ -378,7 +388,8 @@ private fun BoxScope.RunningOverlay(
             state.weightKg.takeIf { it > 0 }?.let { Caption("$it кг") }
         }
         state.lastSpoken?.let { Caption("Сказано: $it") }
-        if (!state.personVisible) Caption("Человека нет в кадре")
+        // Once the hint says why the counter sees nothing, the plain line would only repeat it.
+        if (!state.personVisible && state.trackingHint == null) Caption("Человека нет в кадре")
         state.error?.let { message ->
             Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
@@ -401,6 +412,8 @@ private fun BoxScope.RunningOverlay(
             textAlign = TextAlign.Center,
         )
         Caption(subText(state, snapshot), align = TextAlign.Center)
+        // Under the count, where the person looks for it: why it stands still.
+        TrackingNotice(state.trackingHint, overCamera = true)
         pauseWarning(snapshot)?.let { Caption(it, align = TextAlign.Center) }
         endingWarning(snapshot)?.let { Caption(it, align = TextAlign.Center) }
 
@@ -458,6 +471,8 @@ private fun RunningPanel(
         modifier = Modifier.fillMaxWidth(),
     )
 
+    TrackingNotice(state.trackingHint, overCamera = false)
+
     pauseWarning(snapshot)?.let {
         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
@@ -479,6 +494,55 @@ private fun RunningPanel(
     }
 
     state.debug?.let { Text(debugText(it), style = MaterialTheme.typography.bodySmall) }
+}
+
+/**
+ * Why the counter sees nothing, and the way back into the frame. Over the camera it stands on a
+ * dark panel of its own, to be read from a couple of steps away; in the panel beside the preview
+ * it is two lines among the others. It opens and closes smoothly, so the count it stands under
+ * moves instead of jumping.
+ */
+@Composable
+private fun TrackingNotice(hint: TrackingHint?, overCamera: Boolean) {
+    // While the notice closes, the hint that has just gone away is still drawn.
+    val last = remember { mutableStateOf(hint) }
+    LaunchedEffect(hint) { if (hint != null) last.value = hint }
+    AnimatedVisibility(
+        visible = hint != null,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        val shown = last.value ?: return@AnimatedVisibility
+        if (overCamera) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp),
+                color = Color.Black.copy(alpha = 0.72f),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        shown.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(shown.advice, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(shown.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text(shown.advice, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
 }
 
 /** Buttons that steer the exercise while it is counted. */

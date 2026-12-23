@@ -22,6 +22,8 @@ import com.example.kbell.core.pose.Framing
 import com.example.kbell.core.pose.FramingCheck
 import com.example.kbell.core.pose.PoseFrame
 import com.example.kbell.core.pose.SignalComputer
+import com.example.kbell.core.pose.TrackingFeedback
+import com.example.kbell.core.pose.TrackingHint
 import com.example.kbell.core.recognition.DetectingSession
 import com.example.kbell.core.recognition.Verdict
 import com.example.kbell.data.AppSettings
@@ -103,6 +105,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         /** How well the person fits the frame while the exercise has not started. */
         val framing: Framing = Framing.NO_PERSON,
         val personVisible: Boolean = true,
+        /** Why the counter sees nothing it needs, and the way back into the frame; null while all is seen or nothing is counted. */
+        val trackingHint: TrackingHint? = null,
         val lastSpoken: String? = null,
         val debug: DebugInfo? = null,
         val error: String? = null,
@@ -153,6 +157,15 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     // Written by the counting thread only.
     private var framing = Framing.NO_PERSON
     private var framingSeenAtMs = 0L
+
+    /** Keeps the hint about the key points the counter has lost from blinking; written by the counting thread only. */
+    private val tracking = TrackingFeedback()
+
+    /** When the latest frame came, in the clock of the engine; the frames stop, and the counter gets nothing, when the camera does. */
+    private var lastFrameAtMs = 0L
+
+    /** What the latest frame hid of the key points; null when it hid nothing. */
+    private var lastHidden: TrackingHint? = null
 
     /** An exercise announced by voice waits this long before it may start by itself. */
     private var startNotBeforeMs = 0L
@@ -302,6 +315,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private fun begin(by: By) {
         originElapsedMs = now()
         originWallMs = System.currentTimeMillis()
+        lastFrameAtMs = originElapsedMs
         graph.session.begin()
         startRecording()
         journal?.let {
@@ -358,6 +372,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         get() = _ui.value.stage.let { it == Stage.PREP || it == Stage.COUNTDOWN }
 
     private fun onPoseFrame(frame: PoseFrame) {
+        val atMs = now()
+        lastFrameAtMs = atMs
         if (notStarted) {
             // Before the exercise runs the frames only tell whether the person is in the frame.
             watch(frame)
@@ -367,18 +383,51 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val signals = if (frame.isEmpty) null else SignalComputer.compute(frame)
         if (signals == null) {
             logFrame(frame, null)
-            if (now() - lastPersonAtMs > PERSON_LOST_MS) setPersonVisible(false)
+            if (atMs - lastPersonAtMs > PERSON_LOST_MS) setPersonVisible(false)
+            // Nothing reached the counter: for the count it is the same as nobody in the frame.
+            watchTracking(TrackingFeedback.NO_PERSON, atMs)
             return
         }
-        lastPersonAtMs = now()
+        lastPersonAtMs = atMs
         setPersonVisible(true)
         val session = detecting
+        var hidden: TrackingHint? = null
         if (session != null) {
             handleVerdict(session.onFrame(signals))
         } else {
-            handle(engine?.onFrame(signals) ?: return)
+            val sessionEngine = engine ?: return
+            handle(sessionEngine.onFrame(signals))
+            // After the frame: the side it may have picked as the working one decides which arm is counted.
+            hidden = TrackingFeedback.lost(frame, keyPointsOf(sessionEngine))
         }
         logFrame(frame, signals)
+        // Until the exercise is named there is no counter whose points could be lost.
+        if (session == null) watchTracking(hidden, atMs)
+    }
+
+    /** The points the counter of the exercise reads; of a one-arm exercise, those of the side it counts by now. */
+    private fun keyPointsOf(sessionEngine: SessionEngine): List<Int> = TrackingFeedback.keyPoints(
+        rule = sessionEngine.exercise.rule,
+        unilateral = sessionEngine.exercise.sides == Sides.UNILATERAL,
+        side = sessionEngine.lastSample?.side,
+    )
+
+    /**
+     * Follows what the frames hide of the key points while the counter counts, and keeps the hint
+     * about it on the screen. A rest, a timer without a counter: nothing is said, and what was
+     * said goes at once.
+     */
+    private fun watchTracking(hidden: TrackingHint?, atMs: Long) {
+        lastHidden = hidden
+        val sessionEngine = engine
+        val counting = sessionEngine != null && detecting == null &&
+            TrackingFeedback.counts(sessionEngine.exercise.rule, sessionEngine.snapshot().phase)
+        val before = tracking.hint
+        tracking.update(hidden, counting, atMs)
+        if (tracking.hint == before) return
+        _ui.update { it.copy(trackingHint = tracking.hint) }
+        val hint = tracking.hint
+        logEvent("tracking", if (hint == null) "hint=-" else "hint=\"${hint.title}: ${hint.advice}\"")
     }
 
     private fun watch(frame: PoseFrame) {
@@ -411,6 +460,10 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val sessionEngine = engine ?: return
         handle(sessionEngine.onTick(nowMs))
         updateDebug(sessionEngine)
+        // The phase may have just changed, to a rest for example: the hint follows at once. And
+        // without a frame for a while the counter gets nothing, as with nobody in the frame.
+        val stale = nowMs - lastFrameAtMs > STALE_FRAME_MS
+        watchTracking(if (stale) TrackingFeedback.NO_PERSON else lastHidden, nowMs)
     }
 
     private fun handleVerdict(verdict: Verdict?) {
@@ -710,7 +763,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         if (graph.poseStream.frameSink === recorder) graph.poseStream.frameSink = null
         recorder?.flush()
         voice.stop()
-        _ui.update { it.copy(stage = Stage.FINISH, debug = null) }
+        _ui.update { it.copy(stage = Stage.FINISH, debug = null, trackingHint = null) }
     }
 
     /** The exercise ended by itself: the screen goes on without a touch. */
@@ -823,7 +876,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         /** Silence from the camera before the screen says the person is gone. */
         const val PERSON_LOST_MS = 2_000L
 
-        /** No frame for this long before the exercise starts: nobody is in the frame either. */
+        /** No frame for this long means no camera: nobody is in the frame, before the exercise starts and while it is counted alike. */
         const val STALE_FRAME_MS = 1_500L
 
         /** An exercise recognised from the movement in time mode: the first round begins this long after its name. */

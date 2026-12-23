@@ -32,6 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -69,6 +72,13 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
     val setMode by vm.setMode.collectAsStateWithLifecycle()
     val set by vm.set.collectAsStateWithLifecycle()
     val focusedId by vm.focusedId.collectAsStateWithLifecycle()
+    val savedPrograms by vm.savedPrograms.collectAsStateWithLifecycle()
+    val programNote by vm.programNote.collectAsStateWithLifecycle()
+    val storageProblem by vm.programStorageProblem.collectAsStateWithLifecycle()
+    // What is asked about programs: the name of a new one, a deletion, and the replacing of the set.
+    var saving by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     // Wide, the screen is short: the set and the button share one row, so the list keeps its height.
     val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -154,6 +164,18 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                item {
+                    ProgramsSection(
+                        programs = savedPrograms,
+                        storageProblem = storageProblem,
+                        note = programNote,
+                        set = set,
+                        vm = vm,
+                        onSave = { saving = true },
+                        onLoad = { program -> if (set.isEmpty()) vm.loadProgram(program.id) else replacingId = program.id },
+                        onDelete = { program -> deletingId = program.id },
+                    )
+                }
             } else {
                 item { AutoCard(selection, kettlebells, vm) }
             }
@@ -209,6 +231,32 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (saving && storageProblem == null) SaveProgramDialog(vm, onDismiss = { saving = false })
+    savedPrograms.firstOrNull { it.id == deletingId }?.let { program ->
+        ConfirmDialog(
+            title = "Удалить программу?",
+            text = "Программа «${program.name}» будет удалена без возможности восстановления.",
+            confirm = "Удалить",
+            onConfirm = {
+                vm.deleteProgram(program.id)
+                deletingId = null
+            },
+            onDismiss = { deletingId = null },
+        )
+    }
+    savedPrograms.firstOrNull { it.id == replacingId }?.let { program ->
+        ConfirmDialog(
+            title = "Заменить набор?",
+            text = "Собранный набор будет заменён программой «${program.name}».",
+            confirm = "Заменить",
+            onConfirm = {
+                vm.loadProgram(program.id)
+                replacingId = null
+            },
+            onDismiss = { replacingId = null },
+        )
     }
 }
 

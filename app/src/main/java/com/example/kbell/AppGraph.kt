@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.kbell.data.ProgramStore
 import com.example.kbell.data.SettingsRepository
 import com.example.kbell.data.WorkoutJournal
 import com.example.kbell.data.WorkoutRepository
@@ -38,6 +39,7 @@ class AppGraph(context: Context) {
     val database: AppDatabase = AppDatabase.build(appContext)
     val repository = WorkoutRepository(database)
     val settings = SettingsRepository(appContext)
+    val programs = ProgramStore(appContext)
     val voice = VoiceCoach(appContext)
     val poseStream = PoseStream()
     val debug = DebugStore(appContext)
@@ -48,7 +50,7 @@ class AppGraph(context: Context) {
 
     val viewModelFactory: ViewModelProvider.Factory = viewModelFactory {
         initializer { HomeViewModel(this@AppGraph) }
-        initializer { PickViewModel(this@AppGraph) }
+        initializer { PickViewModel(this@AppGraph, programs) }
         initializer { WorkoutViewModel(this@AppGraph) }
         initializer { SummaryViewModel(this@AppGraph) }
         initializer { HistoryViewModel(this@AppGraph) }
