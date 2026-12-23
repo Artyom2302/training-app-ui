@@ -274,6 +274,9 @@ class TeachViewModel(private val graph: AppGraph) : ViewModel() {
 
     fun setSides(sides: Sides) = edit { ClipDraft.recount(it.copy(sides = sides), clip) }
 
+    /** The exercise is done with the body alone, or with a bell again. */
+    fun toggleNoEquipment() = edit { it.copy(noEquipment = !it.noEquipment) }
+
     /** Switches the counting signal; its thresholds are taken from the clip. */
     fun setSignal(signal: SignalId) = edit { ClipDraft.recount(it.copy(rule = ClipDraft.ruleFor(features, signal)), clip) }
 

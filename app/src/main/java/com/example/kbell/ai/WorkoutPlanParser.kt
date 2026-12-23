@@ -7,13 +7,14 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.abs
 
 /**
  * Turns the model's answer into a [WorkoutPlan]. Models wrap their JSON in prose, spell names
  * loosely and invent weights, so the answer is read leniently: an exercise is found in the catalog
- * by its name, a weight moves to the nearest kettlebell the user has, and what cannot be used
- * is dropped rather than rejected.
+ * by its id, else by its name when only one fits; a weight moves to the nearest kettlebell the
+ * user has; and what cannot be used is dropped rather than rejected.
  */
 object WorkoutPlanParser {
     const val MAX_EXERCISES = 8
@@ -64,11 +65,9 @@ object WorkoutPlanParser {
         bells: List<Int>,
         history: List<WorkoutLog>,
     ): PlannedExercise? {
-        val exercise = find(item.text("name") ?: return null, catalog) ?: return null
-        val weight = item.int("weight_kg").takeIf { it > 0 }?.let { wanted -> bells.minByOrNull { abs(it - wanted) } }
-            ?: lastWeightOf(exercise, history)
-            ?: bells.firstOrNull()
-            ?: DEFAULT_WEIGHT
+        val exercise = find(item, catalog) ?: return null
+        // An exercise without equipment goes with no bell, whatever the model says or was used before.
+        val weight = if (exercise.noEquipment) 0 else planWeight(item, exercise, bells, history)
         val note = item.text("note")?.trim()?.take(MAX_TEXT_LENGTH)?.takeIf { it.isNotEmpty() }
         val sets = item.int("sets").takeIf { it > 0 }?.coerceAtMost(MAX_SETS) ?: DEFAULT_SETS
 
@@ -98,15 +97,40 @@ object WorkoutPlanParser {
         }
     }
 
-    /** The catalog exercise the model meant: by name first, then ignoring case and ё, then by containment. */
+    /** The bell of an exercise with one: the nearest the user has to what the model named, else the last one, else the lightest. */
+    private fun planWeight(item: JsonObject, exercise: Exercise, bells: List<Int>, history: List<WorkoutLog>): Int =
+        item.int("weight_kg").takeIf { it > 0 }?.let { wanted -> bells.minByOrNull { abs(it - wanted) } }
+            ?: lastWeightOf(exercise, history)
+            ?: bells.firstOrNull()
+            ?: DEFAULT_WEIGHT
+
+    /**
+     * The catalog exercise of an answer item. By its id when the model gave one that the sent
+     * catalog has: the id does not depend on how the name is spelled. An id the catalog does not
+     * have is ignored, and so is a name that two exercises could share.
+     */
+    private fun find(item: JsonObject, catalog: List<Exercise>): Exercise? {
+        item["id"]?.let { (it as? JsonPrimitive)?.content }?.trim()?.toLongOrNull()?.let { id ->
+            catalog.firstOrNull { it.id == id }?.let { return it }
+        }
+        return find(item.text("name") ?: return null, catalog)
+    }
+
+    /**
+     * The one catalog exercise the model meant by [name], or null when none does or two could:
+     * by name exactly first, then ignoring case and ё, then by containment. A name shared by two
+     * exercises does not choose between them.
+     */
     fun find(name: String, catalog: List<Exercise>): Exercise? {
         val wanted = plain(name)
         if (wanted.isEmpty()) return null
-        return catalog.firstOrNull { plain(it.name) == wanted }
-            ?: catalog.firstOrNull {
+        catalog.filter { plain(it.name) == wanted }.singleOrNull()?.let { return it }
+        return catalog
+            .filter {
                 val known = plain(it.name)
                 known.isNotEmpty() && (wanted.contains(known) || known.contains(wanted))
             }
+            .singleOrNull()
     }
 
     private fun plain(name: String) =

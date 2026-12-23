@@ -49,7 +49,10 @@ object FramingCheck {
             maxY = max(maxY, y)
         }
         if (minX < EDGE || maxX > 1 - EDGE || minY < EDGE || maxY > 1 - EDGE) return Framing.PARTLY_OUT
-        if (maxY - minY < MIN_BODY_SPAN) return Framing.TOO_FAR
+        // The body lies along one axis of the frame: upright it is tall, in a plank it is wide.
+        // Both are measured in image heights, the unit the landmarks come in.
+        val span = max(maxY - minY, (maxX - minX) / aspect)
+        if (span < MIN_BODY_SPAN) return Framing.TOO_FAR
         return Framing.OK
     }
 }

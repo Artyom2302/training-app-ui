@@ -7,6 +7,7 @@ import com.example.kbell.core.model.BodySide
 import com.example.kbell.core.model.Muscle
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.core.recommendations.Advice
 import com.example.kbell.core.recommendations.AdviceText
 import com.example.kbell.core.recommendations.AdviceWindow
@@ -34,9 +35,16 @@ data class SetRow(
 data class ExerciseRow(
     val exerciseId: Long,
     val name: String,
+    /** False for an exercise done with the body alone: no weight is named for it. */
+    val withBell: Boolean,
     val weightKg: Int,
+    /** What a side means in the sets of the exercise: the one that works, or the one the body rests on. */
+    val sideRole: SideRole,
     val sets: List<SetRow>,
 )
+
+/** Time spent on an exercise without equipment; the load in kilogram-reps does not show it. */
+data class TimeRow(val name: String, val durationMs: Long)
 
 /** One muscle group's share of the load in the period, for the bar chart. */
 data class MuscleRow(
@@ -56,6 +64,8 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
         val exercises: List<ExerciseRow> = emptyList(),
         val totalReps: Int = 0,
         val muscles: List<MuscleRow> = emptyList(),
+        /** Exercises done without equipment, with the time spent on each; shown apart from the load. */
+        val withoutBell: List<TimeRow> = emptyList(),
         val balance: List<Advice> = emptyList(),
         val sides: List<Advice> = emptyList(),
         val progression: List<Advice> = emptyList(),
@@ -88,16 +98,26 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
             val load = LoadModel.byMuscle(windowSets)
             val totalLoad = load.values.sum()
 
+            val byId = catalog.associateBy { it.id }
             val groups = workout.sets
                 .groupBy { it.exerciseId to it.weightKg }
                 .map { (_, sets) ->
+                    val exercise = byId[sets.first().exerciseId]
                     ExerciseRow(
                         exerciseId = sets.first().exerciseId,
                         name = sets.first().exerciseName,
+                        withBell = exercise?.withBell ?: true,
                         weightKg = sets.first().weightKg,
-                        sets = sets.sortedBy { it.id }.map { SetRow(setText(it), ratingOf(it)) },
+                        sideRole = exercise?.sideRole ?: SideRole.WORKING,
+                        sets = sets.sortedBy { it.id }.map { SetRow(setText(it, exercise?.sideRole ?: SideRole.WORKING), ratingOf(it)) },
                     )
                 }
+
+            // Time without equipment goes with the load chart: the same window, read as logged sets, which carry the exercise.
+            val withoutBell = windowSets
+                .filter { it.exercise.noEquipment }
+                .groupBy { it.exercise.id }
+                .map { (_, sets) -> TimeRow(sets.first().exercise.name, sets.sumOf { it.durationMs }) }
 
             _ui.update {
                 it.copy(
@@ -109,6 +129,7 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
                     muscles = balance.map { advice ->
                         MuscleRow(advice.muscle, if (totalLoad > 0) advice.share else 0.0, advice.lagging)
                     },
+                    withoutBell = withoutBell,
                     balance = balance.filter { it.lagging }.map(AdviceText::balance),
                     sides = SideBalanceRule.evaluate(windowSets).map(AdviceText::side),
                     progression = ProgressionRule.evaluate(logs, inventory, catalog).map(AdviceText::progression),
@@ -137,14 +158,17 @@ class SummaryViewModel(private val graph: AppGraph) : ViewModel() {
         }
     }
 
-    private fun setText(set: SetEntryEntity): String {
+    private fun setText(set: SetEntryEntity, sideRole: SideRole): String {
         val base = if (set.kind == SetKind.TIMED.name) "${set.durationMs / 1000} с" else "${set.reps}"
         val side = when (set.side) {
             BodySide.LEFT.name -> "л"
             BodySide.RIGHT.name -> "п"
             else -> null
         }
-        return if (side == null) base else "$base ($side)"
+        if (side == null) return base
+        // A side plank rests on its side: the letter alone would not say which side is meant.
+        val on = if (sideRole == SideRole.SUPPORT) "опора " else ""
+        return "$base ($on$side)"
     }
 
     private fun ratingOf(set: SetEntryEntity): SetRating? =

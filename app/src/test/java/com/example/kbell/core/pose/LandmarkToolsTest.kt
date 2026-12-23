@@ -43,6 +43,25 @@ class FramingCheckTest {
     fun `small figure is too far`() {
         assertEquals(Framing.TOO_FAR, FramingCheck.evaluate(frame(noseY = 0.3f, ankleY = 0.65f)))
     }
+
+    @Test
+    fun `a body lying along the frame is not too far`() {
+        // A plank: short from head to feet in the frame, but long across it.
+        val world = List(PoseFrame.COUNT) { Pt(0f, 0f, 0f) }
+        val image = Array(PoseFrame.COUNT) { Pt(0.35f, 0.7f, 0f) }
+        image[0] = Pt(0.65f, 0.62f, 0f)
+        image[PoseFrame.LEFT_SHOULDER] = Pt(0.6f, 0.64f, 0f)
+        image[PoseFrame.RIGHT_SHOULDER] = Pt(0.6f, 0.64f, 0f)
+        image[PoseFrame.LEFT_HIP] = Pt(0.4f, 0.68f, 0f)
+        image[PoseFrame.RIGHT_HIP] = Pt(0.4f, 0.68f, 0f)
+        image[PoseFrame.LEFT_WRIST] = Pt(0.68f, 0.72f, 0f)
+        image[PoseFrame.RIGHT_WRIST] = Pt(0.68f, 0.72f, 0f)
+        image[PoseFrame.LEFT_ANKLE] = Pt(0.08f, 0.72f, 0f)
+        image[PoseFrame.RIGHT_ANKLE] = Pt(0.1f, 0.72f, 0f)
+        val plank = PoseFrame(1, world, image.toList(), imageWidth = 480, imageHeight = 640)
+
+        assertEquals(Framing.OK, FramingCheck.evaluate(plank))
+    }
 }
 
 class LandmarkLogTest {

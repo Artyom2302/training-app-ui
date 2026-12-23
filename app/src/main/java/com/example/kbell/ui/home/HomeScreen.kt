@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -31,8 +30,9 @@ import com.example.kbell.ai.PlannedExercise
 import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Ru
 import com.example.kbell.ui.appGraph
+import com.example.kbell.ui.formatDateTime
 import com.example.kbell.ui.repsOrTime
-import kotlinx.coroutines.launch
+import com.example.kbell.workout.ExerciseGroup
 
 @Composable
 fun HomeScreen(
@@ -53,7 +53,9 @@ fun HomeScreen(
     val plan by vm.plan.collectAsStateWithLifecycle()
     val advisor by vm.advisor.collectAsStateWithLifecycle()
     val lastWorkout by vm.lastWorkout.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val draft by vm.draft.collectAsStateWithLifecycle()
+    val finishing by vm.finishing.collectAsStateWithLifecycle()
+    val finishError by vm.finishError.collectAsStateWithLifecycle()
 
     /** The proposed set becomes the workout's set and the screen moves on; false when there is none. */
     fun startProposed(edit: Boolean): Boolean {
@@ -110,31 +112,46 @@ fun HomeScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Тренировка идёт", style = MaterialTheme.typography.titleMedium)
-                    groups.forEach { group ->
-                        Text(
-                            "${group.exercise.name}, ${group.weightKg} кг: ${Ru.sets(group.sets.size)} · " +
-                                repsOrTime(group.totalReps),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    DoneLines(groups)
                     Spacer(Modifier.height(4.dp))
                     Button(onClick = onContinueWorkout, modifier = Modifier.fillMaxWidth()) {
                         Text("Ещё упражнение")
                     }
+                    // Disabled while the save runs: a second tap would finish the workout twice.
                     OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                val id = graph.saveCurrentWorkout()
-                                if (id != null) onFinishWorkout(id)
-                            }
-                        },
+                        onClick = { vm.finishWorkout(onFinishWorkout) },
+                        enabled = !finishing,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Завершить тренировку")
+                        Text(if (finishing) "Сохраняю…" else if (finishError == null) "Завершить тренировку" else "Повторить сохранение")
+                    }
+                    finishError?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     TextButton(onClick = vm::discardWorkout) {
                         Text("Отменить, не сохраняя")
                     }
+                }
+            }
+        }
+
+        // The app was stopped before the workout was finished: what was done is still there.
+        draft?.let { draft ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Тренировка не завершена", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Приложение было остановлено ${formatDateTime(draft.draft.startedAtMs)}. Сделанное сохранилось:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    DoneLines(draft.groups)
+                    Button(onClick = vm::continueDraft, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                        Text("Продолжить")
+                    }
+                    OutlinedButton(onClick = vm::saveDraft, modifier = Modifier.fillMaxWidth()) {
+                        Text("Сохранить сделанное")
+                    }
+                    TextButton(onClick = vm::deleteDraft) { Text("Удалить") }
                 }
             }
         }
@@ -199,6 +216,21 @@ fun HomeScreen(
         }
     }
 }
+
+/** One line per exercise of a workout in progress or of its draft: the kettlebell and what was done. */
+@Composable
+private fun DoneLines(groups: List<ExerciseGroup>) {
+    groups.forEach { group ->
+        Text(
+            listOf("${group.exercise.name}${withBell(group.weightKg)}", "${Ru.sets(group.sets.size)} · ${repsOrTime(group.totalReps)}")
+                .joinToString(": "),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** The kettlebell of an exercise, as a line names it; empty when the exercise goes without one. */
+private fun withBell(weightKg: Int): String = if (weightKg > 0) ", $weightKg кг" else ""
 
 /** Asks the model for a set of exercises and shows the answer; nothing leaves the phone before the tap. */
 @Composable
@@ -298,7 +330,7 @@ private fun AdvisorCard(
 private fun PlannedLine(number: Int, item: PlannedExercise) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            "$number. ${item.exercise.name} · ${item.weightKg} кг · ${expectedOf(item)}",
+            "$number. ${item.exercise.name}${withBell(item.weightKg)} · ${expectedOf(item)}",
             style = MaterialTheme.typography.bodyMedium,
         )
         item.note?.let {

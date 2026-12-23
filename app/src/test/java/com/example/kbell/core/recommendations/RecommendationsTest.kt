@@ -153,6 +153,57 @@ class RecommendationsTest {
         )
     }
 
+    @Test
+    fun `an exercise without equipment adds no load and its muscles are not called neglected`() {
+        val swings = set(BuiltInExercises.SWING_TWO_HANDS)
+        val plank = set(BuiltInExercises.FOREARM_PLANK, weightKg = 0, reps = 0, durationMs = 60_000)
+
+        // The plank carries no weight: it changes nothing in the load; its time is kept apart.
+        assertEquals(LoadModel.byMuscle(listOf(swings)), LoadModel.byMuscle(listOf(swings, plank)))
+        assertEquals(60_000, LoadModel.timeWithoutBell(listOf(swings, plank)))
+        assertEquals(0L, LoadModel.timeWithoutBell(listOf(swings)))
+
+        // The core was trained, on the floor: it is not reported as lagging, though its share of the load is small.
+        val withoutPlank = BalanceRule.evaluate(listOf(swings), catalog).single { it.muscle == Muscle.CORE }
+        val withPlank = BalanceRule.evaluate(listOf(swings, plank), catalog).single { it.muscle == Muscle.CORE }
+        assertEquals(withoutPlank.share, withPlank.share, 1e-9)
+        assertEquals(withoutPlank.lagging, withPlank.lagging)
+        assertTrue(withPlank.suggestions.none { it.noEquipment })
+
+        // A muscle the plank does not train is reported as before.
+        assertTrue(BalanceRule.evaluate(listOf(swings, plank), catalog).single { it.muscle == Muscle.CHEST }.lagging)
+    }
+
+    @Test
+    fun `a workout of exercises without equipment alone gives no balance advice`() {
+        val plank = set(BuiltInExercises.FOREARM_PLANK, weightKg = 0, durationMs = 60_000)
+        assertTrue(BalanceRule.evaluate(listOf(plank), catalog).isEmpty())
+    }
+
+    @Test
+    fun `an exercise without equipment is never told to take a heavier kettlebell`() {
+        val easy = set(BuiltInExercises.FOREARM_PLANK, weightKg = 0, reps = 0, durationMs = 30_000, rating = SetRating.EASY)
+        val logs = listOf(workout(1, DAY, easy), workout(2, 2 * DAY, easy))
+        val advice = ProgressionRule.evaluate(logs, inventory = listOf(8, 16, 24), catalog).single()
+        assertEquals(ProgressionKind.MORE_VOLUME, advice.kind)
+        assertEquals(
+            "Два тренировки подряд было легко. Добавьте около 20% повторений или времени за подход.",
+            AdviceText.progression(advice).detail,
+        )
+    }
+
+    @Test
+    fun `the side of a side plank is the one the body rests on`() {
+        val left = set(BuiltInExercises.SIDE_PLANK, weightKg = 0, reps = 0, durationMs = 20_000, side = BodySide.LEFT)
+        val right = left.copy(side = BodySide.RIGHT, durationMs = 40_000)
+        val advice = SideBalanceRule.evaluate(listOf(left, right)).single()
+        assertEquals(BodySide.LEFT, advice.weakSide)
+        assertEquals(
+            "Опора на левую сторону отстаёт: 20 против 40 секунд. Добавьте подход на слабую сторону.",
+            AdviceText.side(advice).detail,
+        )
+    }
+
     companion object {
         private const val DAY = 24L * 60 * 60 * 1000
     }

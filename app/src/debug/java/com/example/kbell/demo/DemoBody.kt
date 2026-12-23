@@ -6,6 +6,7 @@ import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 
 /** One position of the demonstration figure: lengths in metres, angles in degrees. */
@@ -22,6 +23,12 @@ internal data class DemoPose(
     val elbow: Pair<Double, Double>,
     /** Half the stride between the ankles; the left foot is the front one. */
     val stride: Double = 0.0,
+    /** Height of the left and the right foot above the ground, for marching in place. */
+    val lift: Pair<Double, Double> = 0.0 to 0.0,
+    /** The point along the ground that stands in the middle of the image; a plank is long. */
+    val shiftX: Double = 0.0,
+    /** Size of the figure in the image against the standing one, as a plank is longer than tall. */
+    val scale: Double = 1.0,
 )
 
 /**
@@ -51,6 +58,9 @@ internal object DemoBody {
     /** The hinge at the back of a swing: hips back, torso at 55 degrees, arms hanging. */
     private val HINGE = DemoPose(-0.28, -0.80, 55.0, 3.0 to 3.0, 175.0 to 175.0)
 
+    /** A plank on the forearms: the body lies along the ground, legs straight, forearms ahead on the ground. */
+    private val PLANK = DemoPose(1.01, -0.28, 85.0, 0.0 to 0.0, 90.0 to 90.0, stride = 0.12, shiftX = 0.70, scale = 0.7)
+
     private fun DemoPose.withArms(left: Double, right: Double, leftElbow: Double, rightElbow: Double = 175.0) =
         copy(arm = left to right, elbow = leftElbow to rightElbow)
 
@@ -64,6 +74,9 @@ internal object DemoBody {
             arm = mix(from.arm.first, to.arm.first, c) to mix(from.arm.second, to.arm.second, c),
             elbow = mix(from.elbow.first, to.elbow.first, c) to mix(from.elbow.second, to.elbow.second, c),
             stride = mix(from.stride, to.stride, c),
+            lift = mix(from.lift.first, to.lift.first, c) to mix(from.lift.second, to.lift.second, c),
+            shiftX = mix(from.shiftX, to.shiftX, c),
+            scale = mix(from.scale, to.scale, c),
         )
         val goblet = 60.0 to 60.0
         val gobletElbow = 80.0 to 80.0
@@ -86,6 +99,16 @@ internal object DemoBody {
                 DemoPose(-0.05, -0.88, 75.0, 12.0 to 3.0, 50.0 to 175.0),
             )
             "circle" -> between(TALL.withArms(0.0, 0.0, 172.0, 172.0), TALL.withArms(178.0, 178.0, 172.0, 172.0))
+
+            // Standing still with the bell at the chest, as in a racked hold: nothing repeats.
+            "rack" -> STILL.copy(arm = goblet, elbow = gobletElbow)
+
+            // Marching in place: the knees rise one after the other while the hips stay where they are.
+            "march" -> STILL.copy(lift = max(0.0, c) * 0.40 to max(0.0, -c) * 0.40)
+
+            // On the floor: a plank on the forearms, and one on its side with the hips higher.
+            "plank" -> PLANK
+            "sideplank" -> PLANK.copy(hipY = -0.40, shiftX = 0.74)
 
             // Not a kettlebell exercise the app knows: the app has to ask.
             "curl" -> between(TALL.withArms(5.0, 5.0, 170.0, 170.0), TALL.withArms(20.0, 20.0, 50.0, 50.0))
@@ -116,8 +139,8 @@ internal object DemoBody {
         val near = SIDE
         val far = -SIDE
 
-        val ankleL = p.stride to 0.0
-        val ankleR = -p.stride to 0.0
+        val ankleL = p.stride to -p.lift.first
+        val ankleR = -p.stride to -p.lift.second
         val hip = p.hipX to p.hipY
         val kneeL = knee(hip, ankleL)
         val kneeR = knee(hip, ankleR)
@@ -127,10 +150,10 @@ internal object DemoBody {
         put(PoseFrame.RIGHT_KNEE, kneeR.first, kneeR.second, far)
         put(PoseFrame.LEFT_ANKLE, ankleL.first, ankleL.second, ANKLE_SIDE)
         put(PoseFrame.RIGHT_ANKLE, ankleR.first, ankleR.second, -ANKLE_SIDE)
-        put(29, ankleL.first - 0.05, 0.02, ANKLE_SIDE)
-        put(30, ankleR.first - 0.05, 0.02, -ANKLE_SIDE)
-        put(31, ankleL.first + 0.14, 0.03, ANKLE_SIDE)
-        put(32, ankleR.first + 0.14, 0.03, -ANKLE_SIDE)
+        put(29, ankleL.first - 0.05, ankleL.second + 0.02, ANKLE_SIDE)
+        put(30, ankleR.first - 0.05, ankleR.second + 0.02, -ANKLE_SIDE)
+        put(31, ankleL.first + 0.14, ankleL.second + 0.03, ANKLE_SIDE)
+        put(32, ankleR.first + 0.14, ankleR.second + 0.03, -ANKLE_SIDE)
 
         val leanRad = Math.toRadians(p.lean)
         val shoulderMid = p.hipX + TORSO * sin(leanRad) to p.hipY - TORSO * cos(leanRad)
@@ -167,8 +190,9 @@ internal object DemoBody {
         val points = world.map { checkNotNull(it) }
         val image = points.map {
             Pt(
-                (left + (it.x + p.hipX) * IMAGE_SCALE).toFloat(),
-                (IMAGE_GROUND + (it.y + p.hipY) * IMAGE_SCALE).toFloat(),
+                (left + (it.x + p.hipX - p.shiftX) * IMAGE_SCALE * p.scale).toFloat(),
+                // The figure stands on the ground whatever its size.
+                (IMAGE_GROUND + (it.y + p.hipY) * IMAGE_SCALE * p.scale).toFloat(),
                 0f,
             )
         }

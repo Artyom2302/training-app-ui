@@ -10,16 +10,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ExerciseDao {
-    @Query("SELECT * FROM exercises ORDER BY builtIn DESC, id ASC")
+    /** In no particular order: the repository lists them in the order of the library. */
+    @Query("SELECT * FROM exercises")
     fun observeAll(): Flow<List<ExerciseEntity>>
 
     @Query("SELECT * FROM exercises WHERE id = :id")
     suspend fun byId(id: Long): ExerciseEntity?
 
-    /** Replaces the built-in exercises, so threshold tuning reaches existing installs. */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertBuiltIns(items: List<ExerciseEntity>)
-
+    /** Fails on an id that is taken: the id of a stored exercise is never replaced blindly. */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(item: ExerciseEntity): Long
 
@@ -35,6 +33,10 @@ interface WorkoutDao {
 
     @Query("SELECT * FROM workouts ORDER BY startedAt DESC")
     suspend fun all(): List<WorkoutEntity>
+
+    /** The journal entry written from a workout in progress; null unless it was finished. */
+    @Query("SELECT * FROM workouts WHERE sessionId = :sessionId")
+    suspend fun bySession(sessionId: String): WorkoutEntity?
 
     @Insert
     suspend fun insert(workout: WorkoutEntity): Long
@@ -86,5 +88,27 @@ interface PlanDao {
     suspend fun delete(id: Long)
 
     @Query("DELETE FROM plan_items")
+    suspend fun clear()
+}
+
+/** Only one workout is in progress at a time, so only the newest draft matters. */
+@Dao
+interface DraftDao {
+    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
+    fun observeLatest(): Flow<DraftEntity?>
+
+    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun latest(): DraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(draft: DraftEntity)
+
+    @Query("DELETE FROM drafts WHERE sessionId = :sessionId")
+    suspend fun delete(sessionId: String)
+
+    @Query("DELETE FROM drafts WHERE sessionId != :sessionId")
+    suspend fun deleteOthers(sessionId: String)
+
+    @Query("DELETE FROM drafts")
     suspend fun clear()
 }

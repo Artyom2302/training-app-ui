@@ -1,6 +1,7 @@
 package com.example.kbell.demo
 
 import com.example.kbell.core.model.BuiltInExercises
+import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.pose.Framing
 import com.example.kbell.core.pose.FramingCheck
 import com.example.kbell.core.pose.Posture
@@ -74,6 +75,7 @@ class DemoBodyTest {
     fun `the whole figure fits the frame in every position`() {
         val motions = listOf(
             "still", "swing", "squat", "lunge", "clean", "press", "snatch", "row", "circle", "curl", "bentclean", "getup",
+            "rack", "march", "plank", "sideplank",
         )
         for (motion in motions) {
             // The upright frame and the wide frame of a phone lying on its side.
@@ -89,5 +91,24 @@ class DemoBodyTest {
     @Test
     fun `a get-up spends most of its time low`() {
         assertTrue(features("getup", 16.0).lowShare >= 0.3)
+    }
+
+    @Test
+    fun `a hold and a plank repeat nothing that could be counted`() {
+        for (motion in listOf("rack", "plank", "sideplank")) {
+            val f = features(motion, 6.0)
+            assertEquals("$motion repeats nothing: $f", 0, f.maxCycles)
+        }
+        // Low to the ground, as a plank is: the exercise starts from a low position.
+        assertEquals(Posture.LOW, features("plank", 2.0).posture)
+    }
+
+    @Test
+    fun `marching in place is mistaken for no exercise with repetitions`() {
+        val f = features("march", 9.0)
+        // The knees bend one after the other, so something repeats; no exercise with repetitions fits it.
+        val ranked = TemplateMatcher.rank(f, BuiltInExercises.all)
+        assertTrue("no exercise with repetitions: $ranked", ranked.all { it.exercise.mode == CountingMode.TIME })
+        assertTrue("nothing sure: $ranked", ranked.isEmpty() || ranked.first().score < TemplateMatcher.CONFIDENT_SCORE)
     }
 }

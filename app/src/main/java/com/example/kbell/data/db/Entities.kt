@@ -1,5 +1,6 @@
 package com.example.kbell.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -14,6 +15,7 @@ import com.example.kbell.core.model.Muscle
 import com.example.kbell.core.model.RepRule
 import com.example.kbell.core.model.SetKind
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.core.model.Sides
 import com.example.kbell.workout.RecordedSet
 import kotlinx.serialization.encodeToString
@@ -38,6 +40,12 @@ data class ExerciseEntity(
     val builtIn: Boolean,
     /** [Exercise.template] as JSON; null for exercises that are not recognised by motion. */
     val templateJson: String?,
+    /** Added in version 5; false for the exercises stored before. */
+    @ColumnInfo(defaultValue = "0") val noEquipment: Boolean = false,
+    /** [Exercise.sideRole] by name; the exercises stored before version 5 name the working side. */
+    @ColumnInfo(defaultValue = "'WORKING'") val sideRole: String = "WORKING",
+    /** [Exercise.synonyms] separated by commas; empty for the exercises stored before version 6. */
+    @ColumnInfo(defaultValue = "''") val synonyms: String = "",
 )
 
 fun ExerciseEntity.toModel(): Exercise = Exercise(
@@ -54,6 +62,9 @@ fun ExerciseEntity.toModel(): Exercise = Exercise(
     nextStepExerciseId = nextStepExerciseId,
     builtIn = builtIn,
     template = templateJson?.let { runCatching { json.decodeFromString<MotionTemplate>(it) }.getOrNull() },
+    noEquipment = noEquipment,
+    sideRole = SideRole.entries.firstOrNull { it.name == sideRole } ?: SideRole.WORKING,
+    synonyms = synonyms.split(',').map { it.trim() }.filter { it.isNotEmpty() },
 )
 
 fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
@@ -70,6 +81,9 @@ fun Exercise.toEntity(): ExerciseEntity = ExerciseEntity(
     nextStepExerciseId = nextStepExerciseId,
     builtIn = builtIn,
     templateJson = template?.let { json.encodeToString(it) },
+    noEquipment = noEquipment,
+    sideRole = sideRole.name,
+    synonyms = synonyms.joinToString(","),
 )
 
 private fun String.toMuscles(): List<Muscle> =
@@ -77,12 +91,35 @@ private fun String.toMuscles(): List<Muscle> =
 
 private fun List<Muscle>.fromMuscles(): String = joinToString(",") { it.name }
 
-@Entity(tableName = "workouts")
+@Entity(
+    tableName = "workouts",
+    indices = [Index(value = ["sessionId"], unique = true)],
+)
 data class WorkoutEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** Wall-clock time in milliseconds. */
     val startedAt: Long,
     val endedAt: Long,
+    /**
+     * The workout in progress this entry was saved from; null for workouts saved before it
+     * existed. Unique, so the journal holds a workout once however often it is finished.
+     */
+    val sessionId: String? = null,
+)
+
+/**
+ * The workout in progress as it stood after the last closed set. Android may stop the app at any
+ * time; the draft lets the next launch offer to go on.
+ */
+@Entity(tableName = "drafts")
+data class DraftEntity(
+    /** The session of the workout, the same its journal entry carries. */
+    @PrimaryKey val sessionId: String,
+    val startedAt: Long,
+    /** [com.example.kbell.workout.WorkoutDraft] as JSON. */
+    val json: String,
+    /** Wall-clock time in milliseconds. */
+    val updatedAt: Long,
 )
 
 @Entity(

@@ -14,6 +14,7 @@ import com.example.kbell.core.model.CountingMode
 import com.example.kbell.core.model.Exercise
 import com.example.kbell.core.model.Ru
 import com.example.kbell.core.model.SetRating
+import com.example.kbell.core.model.SideRole
 import com.example.kbell.core.model.Sides
 import com.example.kbell.core.pose.AutoStart
 import com.example.kbell.core.pose.BodySignals
@@ -21,6 +22,8 @@ import com.example.kbell.core.pose.Framing
 import com.example.kbell.core.pose.FramingCheck
 import com.example.kbell.core.pose.PoseFrame
 import com.example.kbell.core.pose.SignalComputer
+import com.example.kbell.core.pose.TrackingFeedback
+import com.example.kbell.core.pose.TrackingHint
 import com.example.kbell.core.recognition.DetectingSession
 import com.example.kbell.core.recognition.Verdict
 import com.example.kbell.data.AppSettings
@@ -33,6 +36,7 @@ import com.example.kbell.workout.ExerciseGroup
 import com.example.kbell.workout.ExerciseSelection
 import com.example.kbell.workout.RecordedSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -93,12 +97,16 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val inSet: Boolean = false,
         /** True for one-arm exercises. */
         val unilateral: Boolean = false,
+        /** What a side means for the exercise: the one that works, or the one the body rests on. */
+        val sideRole: SideRole = SideRole.WORKING,
         /** Time mode: side of the round that starts next. */
         val nextSide: BodySide? = null,
         val snapshot: SessionSnapshot? = null,
         /** How well the person fits the frame while the exercise has not started. */
         val framing: Framing = Framing.NO_PERSON,
         val personVisible: Boolean = true,
+        /** Why the counter sees nothing it needs, and the way back into the frame; null while all is seen or nothing is counted. */
+        val trackingHint: TrackingHint? = null,
         val lastSpoken: String? = null,
         val debug: DebugInfo? = null,
         val error: String? = null,
@@ -113,6 +121,10 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val debugNote: String = "",
         /** The exercise ended by itself; the screen moves on without a touch. */
         val autoOver: Boolean = false,
+        /** The workout is being written to the journal: the button waits for it. */
+        val saving: Boolean = false,
+        /** Why the workout could not be saved; the results stay on the screen until it can be. */
+        val saveError: String? = null,
     )
 
     private val voice = graph.voice
@@ -146,6 +158,15 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private var framing = Framing.NO_PERSON
     private var framingSeenAtMs = 0L
 
+    /** Keeps the hint about the key points the counter has lost from blinking; written by the counting thread only. */
+    private val tracking = TrackingFeedback()
+
+    /** When the latest frame came, in the clock of the engine; the frames stop, and the counter gets nothing, when the camera does. */
+    private var lastFrameAtMs = 0L
+
+    /** What the latest frame hid of the key points; null when it hid nothing. */
+    private var lastHidden: TrackingHint? = null
+
     /** An exercise announced by voice waits this long before it may start by itself. */
     private var startNotBeforeMs = 0L
 
@@ -155,6 +176,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private var journal: SessionJournal? = null
     private var lastVerdict: String? = null
     private var runners: Job? = null
+
+    /** True once the sets of this exercise were added to the workout, so a repeated call adds nothing. */
+    private var committed = false
 
     /**
      * The counting, the recognition and the clock of the exercise share their state and take turns
@@ -216,6 +240,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                     mode = selected.exercise.mode,
                     weightKg = selected.weightKg,
                     unilateral = selected.exercise.sides == Sides.UNILATERAL,
+                    sideRole = selected.exercise.sideRole,
                     nextSide = sessionEngine.upcomingSide(),
                     snapshot = sessionEngine.snapshot(),
                 )
@@ -290,6 +315,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
     private fun begin(by: By) {
         originElapsedMs = now()
         originWallMs = System.currentTimeMillis()
+        lastFrameAtMs = originElapsedMs
         graph.session.begin()
         startRecording()
         journal?.let {
@@ -328,7 +354,9 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
             // to read its name, and the countdown waits for the announcement to be heard.
             if (graph.session.takeSpokenNext()) {
                 val lead = if (graph.session.hasNext) "Следующее упражнение: " else "Последнее упражнение: "
-                selection?.let { voice.speak("$lead${it.exercise.name}, ${Ru.kilograms(it.weightKg)}", flush = true) }
+                // An exercise without equipment is named alone: there is no bell to speak of.
+                val bell = selection?.takeIf { it.weightKg > 0 }?.let { ", ${Ru.kilograms(it.weightKg)}" } ?: ""
+                selection?.let { voice.speak("$lead${it.exercise.name}$bell", flush = true) }
                 startNotBeforeMs = now() + ANNOUNCEMENT_MS
             }
             launch { graph.poseStream.frames.collect { frame -> onPoseFrame(frame) } }
@@ -344,6 +372,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         get() = _ui.value.stage.let { it == Stage.PREP || it == Stage.COUNTDOWN }
 
     private fun onPoseFrame(frame: PoseFrame) {
+        val atMs = now()
+        lastFrameAtMs = atMs
         if (notStarted) {
             // Before the exercise runs the frames only tell whether the person is in the frame.
             watch(frame)
@@ -353,18 +383,51 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val signals = if (frame.isEmpty) null else SignalComputer.compute(frame)
         if (signals == null) {
             logFrame(frame, null)
-            if (now() - lastPersonAtMs > PERSON_LOST_MS) setPersonVisible(false)
+            if (atMs - lastPersonAtMs > PERSON_LOST_MS) setPersonVisible(false)
+            // Nothing reached the counter: for the count it is the same as nobody in the frame.
+            watchTracking(TrackingFeedback.NO_PERSON, atMs)
             return
         }
-        lastPersonAtMs = now()
+        lastPersonAtMs = atMs
         setPersonVisible(true)
         val session = detecting
+        var hidden: TrackingHint? = null
         if (session != null) {
             handleVerdict(session.onFrame(signals))
         } else {
-            handle(engine?.onFrame(signals) ?: return)
+            val sessionEngine = engine ?: return
+            handle(sessionEngine.onFrame(signals))
+            // After the frame: the side it may have picked as the working one decides which arm is counted.
+            hidden = TrackingFeedback.lost(frame, keyPointsOf(sessionEngine))
         }
         logFrame(frame, signals)
+        // Until the exercise is named there is no counter whose points could be lost.
+        if (session == null) watchTracking(hidden, atMs)
+    }
+
+    /** The points the counter of the exercise reads; of a one-arm exercise, those of the side it counts by now. */
+    private fun keyPointsOf(sessionEngine: SessionEngine): List<Int> = TrackingFeedback.keyPoints(
+        rule = sessionEngine.exercise.rule,
+        unilateral = sessionEngine.exercise.sides == Sides.UNILATERAL,
+        side = sessionEngine.lastSample?.side,
+    )
+
+    /**
+     * Follows what the frames hide of the key points while the counter counts, and keeps the hint
+     * about it on the screen. A rest, a timer without a counter: nothing is said, and what was
+     * said goes at once.
+     */
+    private fun watchTracking(hidden: TrackingHint?, atMs: Long) {
+        lastHidden = hidden
+        val sessionEngine = engine
+        val counting = sessionEngine != null && detecting == null &&
+            TrackingFeedback.counts(sessionEngine.exercise.rule, sessionEngine.snapshot().phase)
+        val before = tracking.hint
+        tracking.update(hidden, counting, atMs)
+        if (tracking.hint == before) return
+        _ui.update { it.copy(trackingHint = tracking.hint) }
+        val hint = tracking.hint
+        logEvent("tracking", if (hint == null) "hint=-" else "hint=\"${hint.title}: ${hint.advice}\"")
     }
 
     private fun watch(frame: PoseFrame) {
@@ -397,6 +460,10 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         val sessionEngine = engine ?: return
         handle(sessionEngine.onTick(nowMs))
         updateDebug(sessionEngine)
+        // The phase may have just changed, to a rest for example: the hint follows at once. And
+        // without a frame for a while the counter gets nothing, as with nobody in the frame.
+        val stale = nowMs - lastFrameAtMs > STALE_FRAME_MS
+        watchTracking(if (stale) TrackingFeedback.NO_PERSON else lastHidden, nowMs)
     }
 
     private fun handleVerdict(verdict: Verdict?) {
@@ -445,6 +512,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                 description = exercise.description,
                 mode = exercise.mode,
                 unilateral = exercise.sides == Sides.UNILATERAL,
+                sideRole = exercise.sideRole,
                 nextSide = sessionEngine.upcomingSide(),
                 snapshot = sessionEngine.snapshot(),
                 candidates = emptyList(),
@@ -495,6 +563,8 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
                         "n=${set.setNumber} side=${set.side?.name ?: "-"} reps=${set.reps} kind=${set.kind} " +
                             "start=${set.startedAtMs - originElapsedMs} end=${set.endedAtMs - originElapsedMs}",
                     )
+                    // The draft follows every closed set: a stopped process costs the set that was running, no more.
+                    writeDraft()
                 }
 
                 SessionEvent.RestFinished -> logEvent("rest_finished")
@@ -661,6 +731,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         if (rating == null) ratings.remove(key) else ratings[key] = rating
         _ui.update { it.copy(sets = sets.mapIndexed { i, r -> if (i == setIndex) r.copy(rating = rating) else r }) }
         logEvent("action", "rate set=${setIndex + 1} rating=${rating?.name ?: "-"}")
+        writeDraft()
     }
 
     /** Rates every set of the exercise that has no rating yet; a set rated on its own keeps it. */
@@ -692,7 +763,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         if (graph.poseStream.frameSink === recorder) graph.poseStream.frameSink = null
         recorder?.flush()
         voice.stop()
-        _ui.update { it.copy(stage = Stage.FINISH, debug = null) }
+        _ui.update { it.copy(stage = Stage.FINISH, debug = null, trackingHint = null) }
     }
 
     /** The exercise ended by itself: the screen goes on without a touch. */
@@ -702,13 +773,17 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         _ui.update { it.copy(autoOver = true) }
     }
 
-    /** Adds the exercise to the workout in progress. Returns false when nothing was done. */
+    /** Adds the exercise to the workout in progress, once. Returns false when nothing was done. */
     fun commitToWorkout(): Boolean {
         logEvent("action", "leave note=\"${_ui.value.debugNote.trim()}\"")
         val selected = selection ?: return false
         val sets = _ui.value.sets
         if (sets.isEmpty()) return false
-        graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets, selected.targetReps))
+        if (!committed) {
+            graph.session.add(ExerciseGroup(selected.exercise, selected.weightKg, sets, selected.targetReps))
+            committed = true
+            writeDraft()
+        }
         return true
     }
 
@@ -717,6 +792,45 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         logEvent("action", "skip_next")
         graph.session.skipNext()
         _ui.update { it.copy(next = graph.session.next?.toNext()) }
+        writeDraft()
+    }
+
+    /** The draft on disk follows the sets done so far, those of this exercise included. */
+    private fun writeDraft() {
+        val pending = selection?.let { ExerciseGroup(it.exercise, it.weightKg, _ui.value.sets, it.targetReps) }
+        viewModelScope.launch { graph.journal.writeDraft(pending) }
+    }
+
+    /**
+     * Ends the workout: the exercise is committed and the workout is written to the journal.
+     * [onSaved] gets the id of the workout, or null when there was nothing to save. The button
+     * waits while the save runs; when it fails, the results stay on the screen to try again.
+     */
+    fun finishWorkout(onSaved: (Long?) -> Unit) {
+        if (_ui.value.saving) return
+        // Read now: a finish that waits for another one must still be about this workout.
+        val sessionId = graph.session.id
+        commitToWorkout()
+        _ui.update { it.copy(saving = true, saveError = null) }
+        viewModelScope.launch {
+            val outcome = try {
+                Result.success(graph.journal.finish(sessionId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure<Long?>(e)
+            }
+            _ui.update { it.copy(saving = false) }
+            outcome.fold(
+                onSuccess = onSaved,
+                onFailure = { e ->
+                    _ui.update {
+                        it.copy(saveError = "Тренировка не сохранилась (${e.message ?: e.javaClass.simpleName}). " +
+                            "Итоги остались на экране — попробуйте ещё раз.")
+                    }
+                },
+            )
+        }
     }
 
     private fun ExerciseSelection.toNext() = NextExercise(exercise.name, weightKg)
@@ -762,7 +876,7 @@ class WorkoutViewModel(private val graph: AppGraph) : ViewModel() {
         /** Silence from the camera before the screen says the person is gone. */
         const val PERSON_LOST_MS = 2_000L
 
-        /** No frame for this long before the exercise starts: nobody is in the frame either. */
+        /** No frame for this long means no camera: nobody is in the frame, before the exercise starts and while it is counted alike. */
         const val STALE_FRAME_MS = 1_500L
 
         /** An exercise recognised from the movement in time mode: the first round begins this long after its name. */

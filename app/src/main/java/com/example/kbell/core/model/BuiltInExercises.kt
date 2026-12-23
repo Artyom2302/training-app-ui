@@ -5,6 +5,11 @@ import com.example.kbell.core.pose.Posture
 /**
  * Exercises that ship with the app. Ids are fixed because [Exercise.nextStepExerciseId]
  * refers to them and saved workouts keep the id of the exercise.
+ *
+ * The first ten keep the numbers 1–10 they always had. A built-in exercise added later takes a
+ * negative number: the database hands a user's own exercise the next free positive number, so a
+ * new built-in one can never land on a record the user made. 0 keeps its meaning everywhere,
+ * "not stored yet".
  */
 object BuiltInExercises {
     const val SWING_TWO_HANDS = 1L
@@ -18,7 +23,24 @@ object BuiltInExercises {
     const val GET_UP = 9L
     const val CARRY = 10L
 
+    /** The last positive id; the exercises added after it are numbered below zero. */
+    const val LAST_POSITIVE_ID = CARRY
+
     /*
+     * Added with the second release. Exercises without repetitions are counted by time: they
+     * have no rule and no motion template, so they are never recognised by movement and are
+     * chosen by hand. None of them leads on to another by itself.
+     */
+    const val RACKED_HOLD_TWO_HANDS = -1L
+    const val RACKED_HOLD_ONE_HAND = -2L
+    const val SUITCASE_HOLD = -3L
+    const val MARCH_IN_PLACE = -4L
+    const val FOREARM_PLANK = -5L
+    const val SIDE_PLANK = -6L
+
+    /*
+     * Synonyms are the other names people type into the search of the pick screen.
+     *
      * Thresholds are in torso lengths above the hips (heights) or degrees (angles). They sit
      * roughly a third of the way from each end of the expected range, so a repetition is counted
      * as soon as the movement clearly covers both ends. Tune them with the debug overlay.
@@ -30,6 +52,7 @@ object BuiltInExercises {
         Exercise(
             id = SWING_TWO_HANDS,
             name = "Махи двумя руками",
+            synonyms = listOf("свинг", "классические махи", "махи гири", "swing"),
             description = "Гиря двумя руками: замах между ног, мах до уровня груди, руки прямые.",
             mode = CountingMode.REPS,
             sides = Sides.BILATERAL,
@@ -52,6 +75,7 @@ object BuiltInExercises {
         Exercise(
             id = SWING_ONE_HAND,
             name = "Махи одной рукой",
+            synonyms = listOf("свинг одной рукой", "одноручные махи", "one arm swing"),
             description = "Гиря в одной руке: замах между ног, мах до уровня груди.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -74,6 +98,7 @@ object BuiltInExercises {
         Exercise(
             id = GOBLET_SQUAT,
             name = "Гоблет-присед",
+            synonyms = listOf("гоблет", "присед с гирей", "приседания с гирей", "goblet squat"),
             description = "Гиря у груди, присед до параллели бёдер, спина прямая.",
             mode = CountingMode.REPS,
             sides = Sides.BILATERAL,
@@ -94,6 +119,7 @@ object BuiltInExercises {
         Exercise(
             id = LUNGE,
             name = "Выпады с гирей",
+            synonyms = listOf("выпады", "выпад", "lunge"),
             description = "Гиря у груди, шаг назад, колено почти до пола.",
             mode = CountingMode.REPS,
             sides = Sides.BILATERAL,
@@ -114,6 +140,7 @@ object BuiltInExercises {
         Exercise(
             id = CLEAN,
             name = "Взятие на грудь",
+            synonyms = listOf("клин", "взятие", "clean"),
             description = "Гиря одним движением из замаха в упор у плеча, локоть прижат.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -136,6 +163,7 @@ object BuiltInExercises {
         Exercise(
             id = PRESS,
             name = "Жим над головой",
+            synonyms = listOf("жим", "толчок", "швунг", "press", "push press"),
             description = "Жим, швунг или толчок из упора у плеча в положение над головой.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -158,6 +186,7 @@ object BuiltInExercises {
         Exercise(
             id = SNATCH,
             name = "Рывок",
+            synonyms = listOf("снэтч", "snatch"),
             description = "Гиря одним движением из замаха над головой, рука прямая.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -180,6 +209,7 @@ object BuiltInExercises {
         Exercise(
             id = ROW,
             name = "Тяга в наклоне",
+            synonyms = listOf("тяга", "тяга гири", "row"),
             description = "Корпус наклонён, гиря одной рукой к поясу.",
             mode = CountingMode.REPS,
             sides = Sides.UNILATERAL,
@@ -201,6 +231,7 @@ object BuiltInExercises {
         Exercise(
             id = GET_UP,
             name = "Турецкий подъём",
+            synonyms = listOf("турецкий", "get up", "getup", "tgu"),
             description = "Подъём с земли с гирей над головой и обратный уход. Считается по времени.",
             mode = CountingMode.TIME,
             sides = Sides.UNILATERAL,
@@ -216,6 +247,7 @@ object BuiltInExercises {
         Exercise(
             id = CARRY,
             name = "Переноска",
+            synonyms = listOf("прогулка фермера", "фермерская прогулка", "переноска гири", "carry"),
             description = "Гиря в опущенной руке, ходьба с прямой спиной. Считается по времени.",
             mode = CountingMode.TIME,
             sides = Sides.UNILATERAL,
@@ -227,7 +259,116 @@ object BuiltInExercises {
             nextStepExerciseId = null,
             builtIn = true,
         ),
+        Exercise(
+            id = RACKED_HOLD_TWO_HANDS,
+            name = "Удержание гири у груди двумя руками",
+            synonyms = listOf("удержание у груди", "фронтальное удержание", "racked hold"),
+            description = "Гиря у груди двумя руками, локти прижаты. Стойте неподвижно до конца круга.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.QUADS, Muscle.BACK, Muscle.SHOULDERS),
+            rule = null,
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = RACKED_HOLD_ONE_HAND,
+            name = "Удержание гири у плеча одной рукой",
+            synonyms = listOf("удержание у плеча", "racked hold one arm"),
+            description = "Гиря у плеча одной рукой, локоть прижат, корпус не заваливается. " +
+                "По кругу на каждую руку, стороны чередуются.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS, Muscle.ARMS, Muscle.BACK),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = SUITCASE_HOLD,
+            name = "Статическое удержание гири сбоку",
+            synonyms = listOf("удержание сбоку", "чемодан", "suitcase hold"),
+            description = "Гиря в опущенной руке сбоку. Стойте на месте с прямой спиной, не наклоняясь в сторону. " +
+                "По кругу на каждую руку.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.ARMS, Muscle.SHOULDERS, Muscle.BACK),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = MARCH_IN_PLACE,
+            name = "Марш на месте с гирей у груди",
+            synonyms = listOf("марш", "шаги на месте", "march"),
+            description = "Гиря у груди двумя руками. Поочерёдно поднимайте колени, не сходя с места. Считается по времени: " +
+                "шаги повторениями не считаются.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.QUADS, Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 40,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+        ),
+        Exercise(
+            id = FOREARM_PLANK,
+            name = "Планка на предплечьях",
+            synonyms = listOf("plank", "forearm plank"),
+            description = "Упор на предплечья и носки, тело — прямая линия, без гири. Считается по времени.",
+            mode = CountingMode.TIME,
+            sides = Sides.BILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 30,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
+        ),
+        Exercise(
+            id = SIDE_PLANK,
+            name = "Боковая планка",
+            synonyms = listOf("планка сбоку", "side plank"),
+            description = "Упор на предплечье и бок стопы, тело — прямая линия, без гири. " +
+                "По кругу на каждую сторону; сторона здесь — та, на которой лежит опора.",
+            mode = CountingMode.TIME,
+            sides = Sides.UNILATERAL,
+            primaryMuscles = listOf(Muscle.CORE),
+            secondaryMuscles = listOf(Muscle.SHOULDERS, Muscle.POSTERIOR),
+            rule = null,
+            workSeconds = 30,
+            restSeconds = 20,
+            nextStepExerciseId = null,
+            builtIn = true,
+            noEquipment = true,
+            sideRole = SideRole.SUPPORT,
+        ),
     )
 
     fun byId(id: Long): Exercise? = all.firstOrNull { it.id == id }
+
+    private val place: Map<Long, Int> = all.withIndex().associate { it.value.id to it.index }
+
+    /**
+     * The order of the library on the pick screen: the built-in exercises as in [all], then the
+     * user's own by their numbers. A built-in exercise stored with a number it no longer has
+     * comes last among them.
+     */
+    val catalogOrder: Comparator<Exercise> =
+        compareBy<Exercise> { !it.builtIn }
+            .thenBy { place[it.id] ?: Int.MAX_VALUE }
+            .thenBy { it.id }
 }

@@ -38,6 +38,8 @@ data class ExerciseDraft(
     val expectedReps: Int? = null,
     /** Set when the count in the clip does not match what was expected. */
     val warning: String? = null,
+    /** True for an exercise done with the body alone: no kettlebell is chosen for it. */
+    val noEquipment: Boolean = false,
 )
 
 /**
@@ -185,6 +187,7 @@ object ClipDraft {
         nextStepExerciseId = null,
         builtIn = false,
         template = draft.template,
+        noEquipment = draft.noEquipment,
     )
 
     private fun template(features: MotionFeatures?, signal: SignalId?): MotionTemplate =

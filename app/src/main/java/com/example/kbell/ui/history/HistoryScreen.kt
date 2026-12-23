@@ -1,6 +1,7 @@
 package com.example.kbell.ui.history
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,16 +31,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.kbell.core.model.Ru
 import com.example.kbell.ui.appGraph
 import com.example.kbell.ui.formatDateTime
-import com.example.kbell.ui.repsOrTime
+
+/** Keys of the list: the block over it does not change its place when a workout is deleted. */
+private const val PROGRESS = "progress"
+private const val WORKOUTS = "workouts"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(onBack: () -> Unit, onOpen: (workoutId: Long) -> Unit) {
     val vm: HistoryViewModel = viewModel(factory = appGraph().viewModelFactory)
-    val workouts by vm.workouts.collectAsStateWithLifecycle()
+    val state by vm.ui.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
@@ -49,45 +53,41 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (workoutId: Long) -> Unit) {
             )
         },
     ) { padding ->
-        if (workouts.isEmpty()) {
-            Column(
+        when {
+            // The journal is being read: an empty list is not an empty journal yet.
+            !state.loaded -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+
+            state.workouts.isEmpty() -> Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text("Тренировок пока нет", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Завершённые тренировки появятся здесь.",
+                    "Завершённые тренировки появятся здесь вместе с графиком прогресса.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
-        } else {
-            LazyColumn(
+
+            else -> LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(workouts, key = { it.id }) { workout ->
-                    Card(onClick = { onOpen(workout.id) }, modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(formatDateTime(workout.startedAt), style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${Ru.plural(workout.exerciseCount, "упражнение", "упражнения", "упражнений")} · " +
-                                        repsOrTime(workout.totalReps),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { pendingDelete = workout.id }) {
-                                Text("✕", textAlign = TextAlign.Center)
-                            }
-                        }
-                    }
+                item(key = PROGRESS) { ProgressBlock(state, onSelect = vm::select) }
+                item(key = WORKOUTS) {
+                    Text("Тренировки", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(state.workouts, key = { it.id }) { workout ->
+                    WorkoutRow(
+                        workout,
+                        onOpen = { onOpen(workout.id) },
+                        onDelete = { pendingDelete = workout.id },
+                    )
                 }
             }
         }
@@ -111,5 +111,28 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (workoutId: Long) -> Unit) {
                 TextButton(onClick = { pendingDelete = null }) { Text("Отмена") }
             },
         )
+    }
+}
+
+/** One workout of the list: when, and what it added up to; a cross deletes it. */
+@Composable
+private fun WorkoutRow(workout: HistoryViewModel.Row, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(formatDateTime(workout.startedAt), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    workout.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Text("✕", textAlign = TextAlign.Center)
+            }
+        }
     }
 }

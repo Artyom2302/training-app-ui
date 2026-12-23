@@ -4,6 +4,8 @@ import android.content.res.Configuration
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,6 +32,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -37,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.kbell.core.model.CountingMode
+import com.example.kbell.core.model.Equipment
 import com.example.kbell.core.model.Exercise
+import com.example.kbell.core.model.Muscle
 import com.example.kbell.core.model.Ru
 import com.example.kbell.ui.NumberChosen
 import com.example.kbell.ui.Stepper
@@ -51,13 +59,32 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
     val graph = appGraph()
     val vm: PickViewModel = viewModel(factory = graph.viewModelFactory)
     val exercises by vm.exercises.collectAsStateWithLifecycle()
+    val shown by vm.shown.collectAsStateWithLifecycle()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val muscle by vm.muscle.collectAsStateWithLifecycle()
+    val equipment by vm.equipment.collectAsStateWithLifecycle()
+    val narrowed by vm.narrowed.collectAsStateWithLifecycle()
+    val muscles by vm.muscles.collectAsStateWithLifecycle()
+    val recent by vm.recent.collectAsStateWithLifecycle()
+    val sharedNames by vm.sharedNames.collectAsStateWithLifecycle()
     val kettlebells by vm.kettlebells.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
     val setMode by vm.setMode.collectAsStateWithLifecycle()
     val set by vm.set.collectAsStateWithLifecycle()
     val focusedId by vm.focusedId.collectAsStateWithLifecycle()
+    val savedPrograms by vm.savedPrograms.collectAsStateWithLifecycle()
+    val programNote by vm.programNote.collectAsStateWithLifecycle()
+    val storageProblem by vm.programStorageProblem.collectAsStateWithLifecycle()
+    // What is asked about programs: the name of a new one, a deletion, and the replacing of the set.
+    var saving by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacingId by rememberSaveable { mutableStateOf<String?>(null) }
     // Wide, the screen is short: the set and the button share one row, so the list keeps its height.
     val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    /** The name as the list shows it: an exercise shown by the user that goes by a built-in name says so. */
+    fun nameOf(exercise: Exercise): String =
+        if (!exercise.builtIn && exercise.name in sharedNames) "${exercise.name} (ваше)" else exercise.name
 
     Scaffold(
         topBar = {
@@ -89,22 +116,22 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SetChips(set, vm::removeFromSet, Modifier.weight(1f))
+                        SetChips(set, sharedNames, vm::removeFromSet, Modifier.weight(1f))
                         startButton(Modifier)
                     }
                 } else {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp)) {
-                        if (setMode && set.isNotEmpty()) SetChips(set, vm::removeFromSet, Modifier.fillMaxWidth())
+                        if (setMode && set.isNotEmpty()) SetChips(set, sharedNames, vm::removeFromSet, Modifier.fillMaxWidth())
                         startButton(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 16.dp))
                     }
                 }
             }
         },
     ) { padding ->
-        val builtIn = exercises.filter { it.builtIn }
+        val builtIn = shown.filter { it.builtIn }
         val byReps = builtIn.filter { it.mode == CountingMode.REPS }
         val byTime = builtIn.filter { it.mode == CountingMode.TIME }
-        val shown = exercises.filter { !it.builtIn }
+        val own = shown.filter { !it.builtIn }
 
         /** The options of an exercise when they are open: the chosen one, or the one being edited in the set. */
         fun optionsFor(exercise: Exercise): PickViewModel.Selection? =
@@ -137,28 +164,61 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                item {
+                    ProgramsSection(
+                        programs = savedPrograms,
+                        storageProblem = storageProblem,
+                        note = programNote,
+                        set = set,
+                        vm = vm,
+                        onSave = { saving = true },
+                        onLoad = { program -> if (set.isEmpty()) vm.loadProgram(program.id) else replacingId = program.id },
+                        onDelete = { program -> deletingId = program.id },
+                    )
+                }
             } else {
                 item { AutoCard(selection, kettlebells, vm) }
             }
+            item {
+                SearchAndFilters(
+                    query = query,
+                    muscles = muscles,
+                    muscle = muscle,
+                    equipment = equipment,
+                    vm = vm,
+                )
+            }
+            // The recent ones are a shortcut to the cards below; with a search on, the list is already short.
+            if (!narrowed && recent.isNotEmpty()) {
+                item { SectionTitle("Недавние") }
+                item { RecentChips(recent, ::nameOf) { vm.tap(it) } }
+            }
             if (exercises.isEmpty()) {
                 item { Text("Упражнения загружаются…") }
+            } else if (shown.isEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("По этому запросу ничего нет.", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = vm::clearNarrowing) { Text("Сбросить поиск и фильтры") }
+                    }
+                }
             }
             if (byReps.isNotEmpty()) {
                 item { SectionTitle("По повторениям") }
-                items(byReps, key = { it.id }) {
-                    ExerciseCard(it, setMode, placeOf(it), optionsFor(it), kettlebells, vm)
+                items(byReps, key = { "reps-${it.id}" }) {
+                    ExerciseCard(it, nameOf(it), setMode, placeOf(it), optionsFor(it), kettlebells, vm)
                 }
             }
             if (byTime.isNotEmpty()) {
                 item { SectionTitle("По времени") }
-                items(byTime, key = { it.id }) {
-                    ExerciseCard(it, setMode, placeOf(it), optionsFor(it), kettlebells, vm)
+                items(byTime, key = { "time-${it.id}" }) {
+                    ExerciseCard(it, nameOf(it), setMode, placeOf(it), optionsFor(it), kettlebells, vm)
                 }
             }
-            if (shown.isNotEmpty()) {
+            if (own.isNotEmpty()) {
                 item { SectionTitle("Показанные вами") }
-                items(shown, key = { it.id }) {
-                    ExerciseCard(it, setMode, placeOf(it), optionsFor(it), kettlebells, vm)
+                items(own, key = { "own-${it.id}" }) {
+                    ExerciseCard(it, nameOf(it), setMode, placeOf(it), optionsFor(it), kettlebells, vm)
                 }
             }
             if (kettlebells.isEmpty()) {
@@ -171,6 +231,32 @@ fun PickScreen(onBack: () -> Unit, onNext: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (saving && storageProblem == null) SaveProgramDialog(vm, onDismiss = { saving = false })
+    savedPrograms.firstOrNull { it.id == deletingId }?.let { program ->
+        ConfirmDialog(
+            title = "Удалить программу?",
+            text = "Программа «${program.name}» будет удалена без возможности восстановления.",
+            confirm = "Удалить",
+            onConfirm = {
+                vm.deleteProgram(program.id)
+                deletingId = null
+            },
+            onDismiss = { deletingId = null },
+        )
+    }
+    savedPrograms.firstOrNull { it.id == replacingId }?.let { program ->
+        ConfirmDialog(
+            title = "Заменить набор?",
+            text = "Собранный набор будет заменён программой «${program.name}».",
+            confirm = "Заменить",
+            onConfirm = {
+                vm.loadProgram(program.id)
+                replacingId = null
+            },
+            onDismiss = { replacingId = null },
+        )
     }
 }
 
@@ -193,9 +279,64 @@ private fun ModeChips(setMode: Boolean, onMode: (Boolean) -> Unit) {
     }
 }
 
+/** The search by name and synonym, and the filters by muscles and by equipment. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchAndFilters(
+    query: String,
+    muscles: List<Muscle>,
+    muscle: Muscle?,
+    equipment: Equipment,
+    vm: PickViewModel,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = vm::setQuery,
+        label = { Text("Поиск по названию") },
+        singleLine = true,
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { vm.setQuery("") }) { Text("✕", textAlign = TextAlign.Center) }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = muscle == null, onClick = { vm.setMuscle(null) }, label = { Text("Все мышцы") })
+        muscles.forEach { group ->
+            FilterChip(
+                selected = muscle == group,
+                onClick = { vm.setMuscle(if (muscle == group) null else group) },
+                label = { Text(group.label) },
+            )
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Equipment.entries.forEach { kind ->
+            FilterChip(selected = equipment == kind, onClick = { vm.setEquipment(kind) }, label = { Text(kind.label) })
+        }
+    }
+}
+
+/** The exercises done most recently, as a shortcut to their cards. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentChips(recent: List<Exercise>, nameOf: (Exercise) -> String, onPick: (Exercise) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        recent.forEach { exercise ->
+            FilterChip(selected = false, onClick = { onPick(exercise) }, label = { Text(nameOf(exercise)) })
+        }
+    }
+}
+
 /** The exercises of the set so far, in their order; a cross takes one out. */
 @Composable
-private fun SetChips(set: List<PickViewModel.Selection>, onRemove: (Long) -> Unit, modifier: Modifier = Modifier) {
+private fun SetChips(
+    set: List<PickViewModel.Selection>,
+    sharedNames: Set<String>,
+    onRemove: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier
             .padding(top = 8.dp)
@@ -204,10 +345,13 @@ private fun SetChips(set: List<PickViewModel.Selection>, onRemove: (Long) -> Uni
     ) {
         set.forEachIndexed { index, item ->
             val exercise = item.exercise ?: return@forEachIndexed
+            // Two exercises may share a name; the one shown by the user says so.
+            val name = if (!exercise.builtIn && exercise.name in sharedNames) "${exercise.name} (ваше)" else exercise.name
             Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${index + 1}. ${exercise.name} · ${item.weightKg} кг",
+                        listOf("${index + 1}. $name", item.weightKg.takeIf { it > 0 }?.let { "$it кг" } ?: "")
+                            .filter { it.isNotEmpty() }.joinToString(" · "),
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(start = 12.dp),
                     )
@@ -278,6 +422,7 @@ private fun WeightChips(selected: Int, weights: List<Int>, onPick: (Int) -> Unit
 @Composable
 private fun ExerciseCard(
     exercise: Exercise,
+    name: String,
     setMode: Boolean,
     place: Int,
     options: PickViewModel.Selection?,
@@ -292,7 +437,7 @@ private fun ExerciseCard(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                if (place > 0) "$place. ${exercise.name}" else exercise.name,
+                if (place > 0) "$place. $name" else name,
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -304,6 +449,8 @@ private fun ExerciseCard(
                 exercise.primaryMuscles.joinToString(" · ") { it.label },
                 style = MaterialTheme.typography.labelMedium,
             )
+            // How the exercise is counted and what else is special about it, one label each, said before it starts.
+            Traits(exercise)
             options?.let {
                 Options(
                     selection = it,
@@ -317,6 +464,26 @@ private fun ExerciseCard(
     }
 }
 
+/** What is special about the exercise, one small label per thing. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Traits(exercise: Exercise) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        exercise.traits.forEach { label -> Trait(label) }
+    }
+}
+
+@Composable
+private fun Trait(label: String) {
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
 /** [onRemove] is shown for an exercise of the set; null hides it. */
 @Composable
 private fun Options(
@@ -326,8 +493,13 @@ private fun Options(
     vm: PickViewModel,
     onRemove: (() -> Unit)?,
 ) {
-    Text("Гиря", style = MaterialTheme.typography.titleSmall)
-    WeightChips(selection.weightKg, weights, vm::setWeight)
+    if (exercise.noEquipment) {
+        // Done with the body alone: there is no kettlebell to choose, and none is put in its place.
+        Text("Без инвентаря", style = MaterialTheme.typography.titleSmall)
+    } else {
+        Text("Гиря", style = MaterialTheme.typography.titleSmall)
+        WeightChips(selection.weightKg, weights, vm::setWeight)
+    }
 
     if (exercise.mode == CountingMode.REPS) {
         Text("Цель по повторениям в подходе", style = MaterialTheme.typography.titleSmall)
